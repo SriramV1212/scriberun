@@ -1,0 +1,38 @@
+name: scriberun
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${SCRIBERUN_DB_USER:-scriberun}
+      POSTGRES_PASSWORD: ${SCRIBERUN_DB_PASSWORD:-scriberun}
+      POSTGRES_DB: ${SCRIBERUN_DB_NAME:-scriberun}
+    volumes:
+      - scriberun-pgdata:/var/lib/postgresql/data
+    ports:
+      # Loopback only. Port 5433 avoids clashing with a Postgres already on 5432.
+      - "127.0.0.1:${SCRIBERUN_DB_PORT:-5433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SCRIBERUN_DATABASE_URL: postgresql://${SCRIBERUN_DB_USER:-scriberun}:${SCRIBERUN_DB_PASSWORD:-scriberun}@db:5432/${SCRIBERUN_DB_NAME:-scriberun}
+      # The process binds all interfaces *inside* the container; the port is published on
+      # the host loopback only (below), so nothing is reachable from the LAN.
+      SCRIBERUN_HOST: 0.0.0.0
+      SCRIBERUN_STATIC_DIR: /app/static
+    ports:
+      - "127.0.0.1:${SCRIBERUN_PORT:-8000}:8000"
+
+volumes:
+  scriberun-pgdata:
