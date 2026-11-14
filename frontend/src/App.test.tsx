@@ -2,6 +2,7 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import { asDetail, noObservation } from "./test-fixtures";
 import type { RunDetail, RunSummary } from "./types";
 
 const RUN_ID = "11111111-1111-4111-8111-111111111111";
@@ -18,11 +19,10 @@ const summary: RunSummary = {
   summary: SUMMARY,
   created_at: "2026-11-11T12:00:00Z",
   updated_at: "2026-11-11T12:05:00Z",
+  ...noObservation,
 };
 
-const detail: RunDetail = {
-  ...summary,
-  report: {
+const detail: RunDetail = asDetail(summary, {
     schema_version: 1,
     run_id: RUN_ID,
     task_status: "completed",
@@ -71,8 +71,7 @@ const detail: RunDetail = {
     incomplete_work: ["No tests were added for whitespace-only names."],
     // Markup in model-provided text must be rendered as text, never as HTML.
     limitations: ["<img src=x onerror=alert(1)> only happy path tested"],
-  },
-};
+});
 
 const missingReport: RunSummary = {
   ...summary,
@@ -264,7 +263,7 @@ describe("run page", () => {
   });
 
   it("shows Analysis unavailable, not made-up content, when there is no report", async () => {
-    const noReport: RunDetail = { ...missingReport, report: null };
+    const noReport: RunDetail = asDetail(missingReport, null);
     mockApi({ "/api/runs": [missingReport], [`/api/runs/${RUN_ID}`]: noReport });
     render(<App />);
     await userEvent.click(await screen.findByText("No report was received for this run."));

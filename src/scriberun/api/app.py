@@ -17,9 +17,10 @@ from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from scriberun import __version__
-from scriberun.api import db, models
+from scriberun.api import db, models, monitor_db
 from scriberun.api.config import Settings
 from scriberun.api.limits import BodySizeLimitMiddleware
+from scriberun.monitor_schemas import EventSubmission, RunFinish, RunStart
 from scriberun.schemas import ReportSubmission
 
 log = logging.getLogger("scriberun.api")
@@ -28,6 +29,17 @@ log = logging.getLogger("scriberun.api")
 class ReportAccepted(BaseModel):
     run_id: UUID
     status: Literal["created", "updated"]
+
+
+class RunStarted(BaseModel):
+    run_id: UUID
+    status: Literal["created", "exists"]
+
+
+class RunFinished(BaseModel):
+    run_id: UUID
+    # 'discarded': no file change and no report, so the run was not a coding run and was deleted.
+    status: Literal["finished", "discarded"]
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -53,7 +65,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url=None,
         openapi_url=None,
     )
-    app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_body_bytes)
+    app.add_middleware(
+        BodySizeLimitMiddleware,
+        max_bytes=settings.max_body_bytes,
+        overrides={"/api/monitor/": settings.max_monitor_body_bytes},
+    )
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(settings.allowed_hosts))
 
     @app.exception_handler(RequestValidationError)
@@ -110,8 +126,79 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="run not found")
         return models.RunDetail.from_row(row)
 
+    @app.post("/api/monitor/runs")
+    def start_run(start: RunStart, request: Request) -> RunStarted:
+        try:
+            with pool_of(request).connection() as conn:
+                status = monitor_db.start_run(conn, start)
+        except db.RunRepositoryConflict:
+            log.warning("run start rejected: run belongs to another repository", extra=_rid(start))
+            raise HTTPException(
+                status_code=409, detail="run_id already belongs to a different repository"
+            ) from None
+        log.info("run started", extra={**_rid(start), "status": status})
+        return RunStarted(run_id=start.run_id, status=status)  # type: ignore[arg-type]
+
+    @app.post("/api/monitor/runs/{run_id}/events")
+    def add_event(run_id: UUID, submission: EventSubmission, request: Request) -> dict[str, str]:
+        with pool_of(request).connection() as conn:
+            found = monitor_db.add_event(conn, run_id, submission)
+        if not found:
+            raise HTTPException(status_code=404, detail="run not found")
+        log.debug("event recorded", extra={"run_id": str(run_id)})
+        return {"status": "recorded"}
+
+    @app.post("/api/monitor/runs/{run_id}/finish")
+    def finish_run(run_id: UUID, finish: RunFinish, request: Request) -> RunFinished:
+        with pool_of(request).connection() as conn:
+            status = monitor_db.finish_run(conn, run_id, finish)
+        if status == "not_found":
+            raise HTTPException(status_code=404, detail="run not found")
+        log.info("run finished", extra={"run_id": str(run_id), "status": status})
+        return RunFinished(run_id=run_id, status=status)  # type: ignore[arg-type]
+
+    @app.get("/api/runs/{run_id}/events")
+    def run_events(
+        run_id: UUID, request: Request, limit: Annotated[int, Query(ge=1, le=1000)] = 500
+    ) -> models.EventList:
+        with pool_of(request).connection() as conn:
+            result = monitor_db.list_events(conn, run_id, limit)
+        if result is None:
+            raise HTTPException(status_code=404, detail="run not found")
+        rows, total = result
+        return models.EventList(events=[models.EventOut.from_row(r) for r in rows], total=total)
+
+    @app.get("/api/runs/{run_id}/files")
+    def run_files(run_id: UUID, request: Request) -> models.FileList:
+        with pool_of(request).connection() as conn:
+            result = monitor_db.list_files(conn, run_id)
+        if result is None:
+            raise HTTPException(status_code=404, detail="run not found")
+        rows, head = result
+        return models.FileList(
+            files=[models.FileOut(**r) for r in rows],
+            total_changed=head["changes_total"],
+            truncated=head["changes_truncated"],
+            taken_at=head["snapshot_at"],
+        )
+
+    @app.get("/api/runs/{run_id}/files/diff")
+    def run_file_diff(
+        run_id: UUID, request: Request, path: Annotated[str, Query(min_length=1, max_length=500)]
+    ) -> models.FileDiff:
+        # The path is only ever a lookup key into stored rows; the API never opens it.
+        with pool_of(request).connection() as conn:
+            row = monitor_db.get_file(conn, run_id, path)
+        if row is None:
+            raise HTTPException(status_code=404, detail="file change not found")
+        return models.FileDiff(**row)
+
     _mount_spa(app, settings)
     return app
+
+
+def _rid(start: RunStart) -> dict[str, str]:
+    return {"run_id": str(start.run_id)}
 
 
 def _mount_spa(app: FastAPI, settings: Settings) -> None:

@@ -1,4 +1,4 @@
-import type { RunDetail, RunSummary } from "./types";
+import type { EventList, FileDiff, FileList, RunDetail, RunSummary } from "./types";
 
 async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch(path, { signal, headers: { accept: "application/json" } });
@@ -12,3 +12,15 @@ export const fetchRuns = (signal?: AbortSignal) => getJson<RunSummary[]>("/api/r
 
 export const fetchRun = (id: string, signal?: AbortSignal) =>
   getJson<RunDetail>(`/api/runs/${encodeURIComponent(id)}`, signal);
+
+export const fetchRunEvents = (id: string, signal?: AbortSignal) =>
+  getJson<EventList>(`/api/runs/${encodeURIComponent(id)}/events`, signal);
+
+export const fetchRunFiles = (id: string, signal?: AbortSignal) =>
+  getJson<FileList>(`/api/runs/${encodeURIComponent(id)}/files`, signal);
+
+export const fetchFileDiff = (id: string, path: string, signal?: AbortSignal) =>
+  getJson<FileDiff>(
+    `/api/runs/${encodeURIComponent(id)}/files/diff?path=${encodeURIComponent(path)}`,
+    signal,
+  );

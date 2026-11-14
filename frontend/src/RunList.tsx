@@ -1,7 +1,7 @@
 import { fetchRuns } from "./api";
 import { formatAbsolute, formatRelative } from "./format";
 import { useDocumentTitle, usePolling } from "./hooks";
-import { Notice, RunStatusBadge } from "./ui";
+import { Notice, RunStatusBadge, StateBadge } from "./ui";
 import type { RunSummary } from "./types";
 
 function RunRow({ run, onSelect }: { run: RunSummary; onSelect: (id: string) => void }) {
@@ -22,12 +22,26 @@ function RunRow({ run, onSelect }: { run: RunSummary; onSelect: (id: string) => 
         {/* Clamped to two lines; the full text is in the tooltip and on the run page. */}
         <span
           className={`run-row__summary${hasReport ? "" : " run-row__summary--empty"}`}
-          title={run.summary ?? undefined}
+          title={run.summary ?? run.prompt_excerpt ?? undefined}
         >
-          {run.summary ?? "No report was received for this run."}
+          {run.summary ??
+            (run.prompt_excerpt ? (
+              <>
+                <span className="run-row__label">Prompt: </span>
+                {run.prompt_excerpt}
+              </>
+            ) : (
+              "No report was received for this run."
+            ))}
         </span>
         <span className="run-row__status">
+          {run.state !== "unobserved" && <StateBadge run={run} />}
           <RunStatusBadge run={run} />
+          {run.files_changed > 0 && (
+            <span className="run-row__files">
+              {run.files_changed} {run.files_changed === 1 ? "file" : "files"} changed
+            </span>
+          )}
           <time className="run-row__time" dateTime={run.created_at} title={formatAbsolute(run.created_at)}>
             {formatRelative(run.created_at)}
           </time>
@@ -74,8 +88,9 @@ export default function RunList({ onSelect }: { onSelect: (id: string) => void }
             <div className="empty">
               <p className="empty__title">No runs yet</p>
               <p>
-                Once Claude Code calls <code>record_run</code> in a repository where the ScribeRun
-                MCP server is configured, the run appears here.
+                Coding runs appear here once ScribeRun observes file changes in a repository
+                enabled with <code>scriberun init</code>, or when Claude Code calls{" "}
+                <code>record_run</code>.
               </p>
             </div>
           ) : (

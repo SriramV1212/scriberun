@@ -1,8 +1,9 @@
 import { useEffect, type ReactNode } from "react";
 import { fetchRun } from "./api";
-import { formatAbsolute, formatRelative, titleFromSummary } from "./format";
+import { formatAbsolute, formatDuration, formatRelative, stateLabel, stateNote, titleFromSummary } from "./format";
 import { useDocumentTitle, usePolling } from "./hooks";
-import { Badge, Notice, OutcomeBadge, RunStatusBadge, Section } from "./ui";
+import { ActivitySection, ChangesSection, GroupLabel, PromptSection } from "./Observed";
+import { Badge, Notice, OutcomeBadge, RunStatusBadge, Section, StateBadge } from "./ui";
 import type { BehaviorChange, Decision, ReportNode, RunDetail, RunReport } from "./types";
 
 function Steps({ side, steps, ordered }: { side: "before" | "after"; steps: string[]; ordered: boolean }) {
@@ -192,9 +193,16 @@ function ReportView({ report }: { report: RunReport }) {
 }
 
 function StatusStrip({ run }: { run: RunDetail }) {
-  const observed = run.state === "unobserved" ? "No activity was observed for this run." : null;
+  const observed = run.state !== "unobserved";
   return (
     <div className="status-strip">
+      {observed && (
+        <div className="panel">
+          <p className="panel__label">Run state</p>
+          <StateBadge run={run} />
+          <p className="panel__note">Observed by ScribeRun. {stateNote(run.state, run.stop_reason)}</p>
+        </div>
+      )}
       <div className="panel">
         <p className="panel__label">Task status</p>
         <RunStatusBadge run={run} />
@@ -206,7 +214,10 @@ function StatusStrip({ run }: { run: RunDetail }) {
         <p className="panel__label">Independent verification</p>
         <Badge tone="neutral">Not verified</Badge>
         <p className="panel__note">
-          ScribeRun has not verified this report against observed code changes. {observed}
+          ScribeRun has not verified this report against observed code changes.{" "}
+          {observed
+            ? "Observed activity and file changes are shown separately and do not verify it."
+            : "No activity was observed for this run."}
         </p>
       </div>
     </div>
@@ -223,7 +234,7 @@ function Meta({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function observationLabel(state: string): string {
-  return state === "unobserved" ? "Report only (no activity observed)" : state;
+  return state === "unobserved" ? "Report only (no activity observed)" : stateLabel(state);
 }
 
 function MetaPanel({ run }: { run: RunDetail }) {
@@ -241,6 +252,18 @@ function MetaPanel({ run }: { run: RunDetail }) {
         <Meta label="Recorded">{formatAbsolute(run.created_at)}</Meta>
         <Meta label="Updated">{formatAbsolute(run.updated_at)}</Meta>
         <Meta label="Observation">{observationLabel(run.state)}</Meta>
+        {run.stopped_at && <Meta label="Duration">{formatDuration(run.created_at, run.stopped_at)}</Meta>}
+        {run.claude_session_id && (
+          <Meta label="Session">
+            <code>{run.claude_session_id}</code>
+          </Meta>
+        )}
+        {run.baseline && (
+          <Meta label="Starting state">
+            {run.baseline.tracked_files} files tracked
+            {run.baseline.status === "complete" ? "" : ` (${run.baseline.status})`}
+          </Meta>
+        )}
         {run.report && <Meta label="Report schema">v{run.report.schema_version}</Meta>}
       </dl>
     </aside>
@@ -270,12 +293,28 @@ function RunDetailView({ run, title }: { run: RunDetail; title: string }) {
       <div className="detail">
         <div className="detail__main">
           <StatusStrip run={run} />
+          {run.state !== "unobserved" && (
+            <>
+              <GroupLabel
+                title="Observed by ScribeRun"
+                note="Recorded by hooks while Claude Code worked, independent of the agent's report."
+              />
+              {run.prompt && <PromptSection prompt={run.prompt} />}
+              <ActivitySection run={run} />
+              <ChangesSection run={run} />
+              <GroupLabel
+                title="Reported by the agent"
+                note="The agent's own explanation. It is a claim, not verified evidence."
+              />
+            </>
+          )}
           {run.report ? (
             <ReportView report={run.report} />
           ) : (
             <Notice tone="info">
-              No structured report was received for this run, so there is no analysis to show.
-              ScribeRun does not fill the gap with guesses.
+              {run.state === "running"
+                ? "The agent has not reported yet. A report, if any, appears here when it calls record_run."
+                : "No structured report was received for this run, so there is no analysis to show. ScribeRun does not fill the gap with guesses."}
             </Notice>
           )}
         </div>
@@ -285,9 +324,14 @@ function RunDetailView({ run, title }: { run: RunDetail; title: string }) {
   );
 }
 
-/** The report has no task title of its own, so use the first sentence of its summary. */
+/**
+ * The report has no task title of its own, so use the first sentence of its summary; without a
+ * report fall back to the observed prompt.
+ */
 function runTitle(run: RunDetail): string {
-  return run.report ? titleFromSummary(run.report.summary) : "Analysis unavailable";
+  if (run.report) return titleFromSummary(run.report.summary);
+  if (run.prompt) return titleFromSummary(run.prompt);
+  return "Analysis unavailable";
 }
 
 export default function RunPage({ id }: { id: string }) {
