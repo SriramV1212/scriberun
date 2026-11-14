@@ -1,12 +1,25 @@
 from __future__ import annotations
 
 import copy
+import json
 import os
+import socket
+import subprocess
+import threading
+import time
 import uuid
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
+import uvicorn
+
+from scriberun.api.app import create_app
+from scriberun.api.config import Settings
+from scriberun.monitor.state import StateDir
+
+FIXTURES = Path(__file__).parent / "fixtures"
 
 TEST_DB_URL = os.environ.get(
     "SCRIBERUN_TEST_DATABASE_URL",
@@ -135,3 +148,96 @@ def clean_db(test_database_url: str) -> Iterator[str]:
 @pytest.fixture
 def anyio_backend() -> str:
     return "asyncio"
+
+
+# -- git repositories and monitor state ---------------------------------------------------------
+
+
+def git(repo: Path, *args: str) -> str:
+    out = subprocess.run(  # noqa: S603
+        [
+            "git",
+            "-c", "user.email=test@example.com",
+            "-c", "user.name=Test",
+            "-c", "commit.gpgsign=false",
+            "-C", str(repo),
+            *args,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )  # fmt: skip
+    return out.stdout
+
+
+def make_repo(path: Path, files: dict[str, str] | None = None) -> Path:
+    """A committed git repository containing ``files`` (default: one small Python module)."""
+    path.mkdir(parents=True, exist_ok=True)
+    git(path, "init", "-q")
+    for rel, text in (files or {"greeter.py": 'def greet(n):\n    return "Hello, " + n\n'}).items():
+        target = path / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+    git(path, "add", "-A")
+    git(path, "commit", "-q", "-m", "init")
+    return path.resolve()
+
+
+_clock = [2_000_000_000]
+
+
+def write_file(repo: Path, rel: str, content: str | bytes) -> None:
+    """Write a file and give it a fresh mtime, so same-size edits are not hidden by timestamp
+    granularity (the stat fast path treats equal size + mtime as unchanged, as git does)."""
+    target = repo / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(content, bytes):
+        target.write_bytes(content)
+    else:
+        target.write_text(content)
+    _clock[0] += 5
+    os.utime(target, (_clock[0], _clock[0]))
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    return make_repo(tmp_path / "repo")
+
+
+@pytest.fixture
+def state(tmp_path: Path) -> StateDir:
+    return StateDir(tmp_path / "scriberun-home")
+
+
+def real_payloads() -> list[dict[str, Any]]:
+    """Hook payloads captured from real Claude Code sessions (contents/paths sanitised)."""
+    data = json.loads((FIXTURES / "claude_hook_payloads.json").read_text())
+    return list(data["payloads"])
+
+
+def fill_repo_path(payload: dict[str, Any], repo: Path) -> dict[str, Any]:
+    return json.loads(json.dumps(payload).replace("{repo}", str(repo)))
+
+
+@pytest.fixture
+def live_api(clean_db: str) -> Iterator[str]:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    server = uvicorn.Server(
+        uvicorn.Config(
+            create_app(Settings(database_url=clean_db)),
+            host="127.0.0.1",
+            port=port,
+            log_level="warning",
+        )
+    )
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 15
+    while not server.started and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert server.started, "uvicorn did not start"
+    yield f"http://127.0.0.1:{port}"
+    server.should_exit = True
+    thread.join(timeout=10)

@@ -44,3 +44,70 @@ const STATUS_LABELS: Record<string, string> = {
 export function statusLabel(status: string | null): string {
   return (status && STATUS_LABELS[status]) || "Unknown";
 }
+
+/** Clock time with seconds, for activity entries. */
+export function formatTime(iso: string): string {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? iso : date.toLocaleTimeString(undefined, { timeStyle: "medium" });
+}
+
+/** Elapsed time between two ISO timestamps, e.g. "42 s" or "3 min 5 s". */
+export function formatDuration(fromIso: string, toIso: string): string {
+  const ms = new Date(toIso).getTime() - new Date(fromIso).getTime();
+  if (Number.isNaN(ms) || ms < 0) return "";
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min ${seconds % 60} s`;
+  return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
+const STATE_LABELS: Record<string, string> = {
+  running: "Running",
+  stopped: "Stopped",
+  interrupted: "Interrupted",
+  errored: "Errored",
+  stale: "No recent activity",
+  unobserved: "Report only",
+};
+
+export function stateLabel(state: string): string {
+  return STATE_LABELS[state] ?? state;
+}
+
+/** What the observed state does and does not tell the reader. */
+export function stateNote(state: string, stopReason: string | null): string {
+  switch (state) {
+    case "running":
+      return "Claude Code is working. This page updates live.";
+    case "stopped":
+      return "Claude Code stopped responding. This does not mean the work is correct.";
+    case "interrupted":
+      return "The run ended without a normal stop (interrupted, superseded or the session ended).";
+    case "errored":
+      return `Claude Code stopped because of an error${stopReason ? ` (${stopReason})` : ""}.`;
+    case "stale":
+      return "No activity for over 30 minutes; the run was probably interrupted.";
+    default:
+      return "No activity was observed for this run.";
+  }
+}
+
+export const CHANGE_LABELS = { added: "Added", modified: "Modified", deleted: "Deleted" } as const;
+export const CHANGE_LETTERS = { added: "A", modified: "M", deleted: "D" } as const;
+
+/** Why a changed file has no diff, or null when it has (or may have) one. */
+export function noDiffReason(content: string): string | null {
+  switch (content) {
+    case "binary":
+      return "Binary file: its content is not captured.";
+    case "sensitive":
+      return "Possibly sensitive file: ScribeRun records that it changed but never stores its content.";
+    case "oversize":
+      return "This file is too large for a diff.";
+    case "budget":
+      return "No diff: the capture size budget was reached.";
+    default:
+      return null;
+  }
+}

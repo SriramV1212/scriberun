@@ -9,11 +9,9 @@ from __future__ import annotations
 
 import logging
 import os
-import subprocess
 import sys
 from pathlib import Path
 from typing import Annotated
-from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
@@ -21,13 +19,14 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
+from scriberun.common import DEFAULT_API_URL, detect_repository_root, resolve_api_url
 from scriberun.schemas import ReportSubmission, RepositoryRef, RunReport
+
+__all__ = ["DEFAULT_API_URL", "build_server", "detect_repository", "main", "resolve_api_url"]
 
 log = logging.getLogger("scriberun.adapter")
 
-DEFAULT_API_URL = "http://127.0.0.1:8000"
 REQUEST_TIMEOUT_SECONDS = 10.0
-_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 INSTRUCTIONS = (
     "ScribeRun records a structured explanation of the coding task you just performed so the "
@@ -38,41 +37,9 @@ INSTRUCTIONS = (
 )
 
 
-def resolve_api_url(raw: str | None = None) -> str:
-    """Return the API base URL, refusing anything that is not a loopback address.
-
-    Reports contain prompts-derived and code-derived text; they must not leave the machine.
-    """
-    url = (raw or os.environ.get("SCRIBERUN_API_URL") or DEFAULT_API_URL).rstrip("/")
-    parts = urlsplit(url)
-    if parts.scheme not in {"http", "https"} or parts.hostname not in _LOOPBACK_HOSTS:
-        raise ValueError(
-            f"SCRIBERUN_API_URL must be an http(s) loopback URL (localhost/127.0.0.1), got {url!r}"
-        )
-    return url
-
-
 def detect_repository(start: Path | None = None) -> RepositoryRef:
-    """Identify the repository Claude is working in.
-
-    Uses ``CLAUDE_PROJECT_DIR`` (set by Claude Code for MCP servers) and falls back to the
-    process working directory, then asks git for the top level (read-only).
-    """
-    base = start or Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path.cwd())
-    base = base.resolve()
-    root = base
-    try:
-        out = subprocess.run(  # noqa: S603 - fixed argv, no shell, no user-controlled input
-            ["git", "-C", str(base), "rev-parse", "--show-toplevel"],  # noqa: S607
-            capture_output=True,
-            text=True,
-            timeout=3,
-            check=False,
-        )
-        if out.returncode == 0 and out.stdout.strip():
-            root = Path(out.stdout.strip()).resolve()
-    except (OSError, subprocess.SubprocessError):
-        log.warning("git not available; using the working directory as repository identity")
+    """Identify the repository Claude is working in (see ``detect_repository_root``)."""
+    root = detect_repository_root(start)
     return RepositoryRef(path=str(root), name=root.name or str(root))
 
 

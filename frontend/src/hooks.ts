@@ -21,10 +21,24 @@ export function useHashRunId(): [string | null, (id: string | null) => void] {
   return [id, set];
 }
 
-/** Poll an async loader; keeps the last good value if a refresh fails. */
-export function usePolling<T>(load: (signal: AbortSignal) => Promise<T>, key: string) {
+/**
+ * Poll an async loader; keeps the last good value if a refresh fails.
+ *
+ * While `active` is false the loader runs once and polling stops (for runs that are no longer
+ * live). Switching `active` off triggers one final load, so the last state is not missed.
+ * Data is cleared only when `key` changes, not when `active` does.
+ */
+export function usePolling<T>(
+  load: (signal: AbortSignal) => Promise<T>,
+  key: string,
+  active = true,
+) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    setData(null);
+    setError(null);
+  }, [key]);
   useEffect(() => {
     const controller = new AbortController();
     let timer: number | undefined;
@@ -35,15 +49,14 @@ export function usePolling<T>(load: (signal: AbortSignal) => Promise<T>, key: st
       } catch (e) {
         if (!controller.signal.aborted) setError(e instanceof Error ? e.message : String(e));
       }
-      if (!controller.signal.aborted) timer = window.setTimeout(tick, POLL_MS);
+      if (active && !controller.signal.aborted) timer = window.setTimeout(tick, POLL_MS);
     };
-    setData(null);
     void tick();
     return () => {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [key]);
+  }, [key, active]);
   return { data, error };
 }
 

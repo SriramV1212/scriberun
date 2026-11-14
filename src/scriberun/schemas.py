@@ -40,6 +40,17 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+def check_repo_relative_path(value: str) -> str:
+    """Validate a repository-relative path (shared by report source refs and file changes)."""
+    if "\x00" in value:
+        raise ValueError("path must not contain NUL bytes")
+    if value.startswith(("/", "\\", "~")) or _WINDOWS_DRIVE.match(value):
+        raise ValueError("path must be relative to the repository root")
+    if ".." in re.split(r"[\\/]", value):
+        raise ValueError("path must not contain '..' segments")
+    return value
+
+
 class SourceRef(_Strict):
     path: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)] = (
         Field(description="Path relative to the repository root, using forward slashes.")
@@ -52,13 +63,7 @@ class SourceRef(_Strict):
     @field_validator("path")
     @classmethod
     def _relative_repo_path(cls, value: str) -> str:
-        if "\x00" in value:
-            raise ValueError("path must not contain NUL bytes")
-        if value.startswith(("/", "\\", "~")) or _WINDOWS_DRIVE.match(value):
-            raise ValueError("path must be relative to the repository root")
-        if ".." in re.split(r"[\\/]", value):
-            raise ValueError("path must not contain '..' segments")
-        return value
+        return check_repo_relative_path(value)
 
 
 class BehaviorChange(_Strict):

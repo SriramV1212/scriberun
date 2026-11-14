@@ -1,0 +1,148 @@
+{
+ "claude_code_version": "2.1.322 (Claude Code)",
+ "payloads": [
+  {
+   "session_id": "11111111-1111-4111-8111-111111111111",
+   "cwd": "{repo}",
+   "prompt_id": "22222222-2222-4222-8222-222222222222",
+   "permission_mode": "dontAsk",
+   "hook_event_name": "UserPromptSubmit",
+   "prompt": "Edit greeter.py so greet rejects an empty name with ValueError. Create a new file util.py with one function. Run 'ls' and run 'false' in bash and then 'python3 -c \"import sys; sys.exit(3)\"'. Read notes.txt. Delete notes.txt with rm. Then tell me the PROBE-RUN-ID you were given."
+  },
+  {
+   "session_id": "11111111-1111-4111-8111-111111111111",
+   "cwd": "{repo}",
+   "prompt_id": "22222222-2222-4222-8222-222222222222",
+   "permission_mode": "dontAsk",
+   "effort": {
+    "level": "high"
+   },
+   "hook_event_name": "PostToolUse",
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "{repo}/notes.txt"
+   },
+   "tool_response": {
+    "type": "text",
+    "file": {
+     "filePath": "{repo}/notes.txt",
+     "content": "(omitted)",
+     "numLines": 2,
+     "startLine": 1,
+     "totalLines": 2
+    }
+   },
+   "tool_use_id": "toolu_01PcJn74wkKWxYrKud7Yk2mx",
+   "duration_ms": 5
+  },
+  {
+   "session_id": "11111111-1111-4111-8111-111111111111",
+   "cwd": "{repo}",
+   "prompt_id": "22222222-2222-4222-8222-222222222222",
+   "permission_mode": "dontAsk",
+   "effort": {
+    "level": "high"
+   },
+   "hook_event_name": "PostToolUse",
+   "tool_name": "Bash",
+   "tool_input": {
+    "command": "ls -la; cat greeter.py",
+    "description": "List files and show greeter.py"
+   },
+   "tool_response": {
+    "stdout": "(omitted)",
+    "stderr": "(omitted)",
+    "interrupted": false,
+    "isImage": false,
+    "noOutputExpected": false
+   },
+   "tool_use_id": "toolu_01WHHy77obSDPbCzxPQ6PaUB",
+   "duration_ms": 953
+  },
+  {
+   "session_id": "11111111-1111-4111-8111-111111111111",
+   "cwd": "{repo}",
+   "prompt_id": "22222222-2222-4222-8222-222222222222",
+   "permission_mode": "dontAsk",
+   "effort": {
+    "level": "high"
+   },
+   "hook_event_name": "PostToolUseFailure",
+   "tool_name": "Bash",
+   "tool_input": {
+    "command": "false",
+    "description": "Run false (exits 1)"
+   },
+   "tool_use_id": "toolu_015p6RgwfRmqK2ZB9S2Z7pTx",
+   "error": "Exit code 1",
+   "is_interrupt": false,
+   "duration_ms": 23
+  },
+  {
+   "session_id": "11111111-1111-4111-8111-111111111111",
+   "cwd": "{repo}",
+   "prompt_id": "22222222-2222-4222-8222-222222222222",
+   "permission_mode": "dontAsk",
+   "effort": {
+    "level": "high"
+   },
+   "hook_event_name": "PostToolUseFailure",
+   "tool_name": "Bash",
+   "tool_input": {
+    "command": "python3 -c \"import sys; sys.exit(3)\"",
+    "description": "Run Python exiting with code 3"
+   },
+   "tool_use_id": "toolu_01PCEPsPMB4zBmofgMXpyEtX",
+   "error": "Exit code 3",
+   "is_interrupt": false,
+   "duration_ms": 39
+  },
+  {
+   "session_id": "11111111-1111-4111-8111-111111111111",
+   "cwd": "{repo}",
+   "prompt_id": "22222222-2222-4222-8222-222222222222",
+   "permission_mode": "dontAsk",
+   "effort": {
+    "level": "high"
+   },
+   "hook_event_name": "Stop",
+   "stop_hook_active": false,
+   "last_assistant_message": "(omitted)",
+   "background_tasks": [],
+   "session_crons": []
+  },
+  {
+   "session_id": "11111111-1111-4111-8111-111111111111",
+   "cwd": "{repo}",
+   "prompt_id": "22222222-2222-4222-8222-222222222222",
+   "hook_event_name": "SessionEnd",
+   "reason": "other"
+  },
+  {
+   "session_id": "11111111-1111-4111-8111-111111111111",
+   "cwd": "{repo}",
+   "prompt_id": "22222222-2222-4222-8222-222222222222",
+   "permission_mode": "acceptEdits",
+   "effort": {
+    "level": "high"
+   },
+   "hook_event_name": "PostToolUse",
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{repo}/greeter.py",
+    "content": "def greet(n):\n    if not n:\n        raise ValueError(\"name must not be empty\")\n    return \"Hello, \" + n\n"
+   },
+   "tool_response": {
+    "type": "update",
+    "filePath": "{repo}/greeter.py",
+    "content": "(omitted)",
+    "structuredPatch": "(omitted)",
+    "originalFile": "(omitted)",
+    "userModified": false
+   },
+   "tool_use_id": "toolu_01Pxj5C9sfbG84DT5dktWc5Y",
+   "duration_ms": 6
+  }
+ ],
+ "note": "Captured from real Claude Code sessions in disposable repositories; file/command contents and local paths replaced."
+}

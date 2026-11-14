@@ -380,7 +380,7 @@ code {
 
 .status-strip {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
   gap: var(--space-3);
   margin-bottom: var(--space-6);
 }
@@ -680,4 +680,290 @@ code {
   border-top: 1px solid var(--border);
   font-size: 0.8rem;
   line-height: 1.5;
+}
+
+
+/* ---------- Observed run: live state, activity, changed files, diffs ---------- */
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.badge--live {
+  color: var(--accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .badge--live .badge__dot {
+    animation: live-pulse 1.6s ease-in-out infinite;
+  }
+  @keyframes live-pulse {
+    50% {
+      opacity: 0.35;
+    }
+  }
+}
+
+.run-row__label {
+  color: var(--fg-subtle);
+  font-style: normal;
+}
+.run-row__files {
+  color: var(--fg-muted);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+/* Separates what ScribeRun observed from what the agent claimed. */
+.group-label {
+  margin: var(--space-6) 0 var(--space-4);
+  padding-left: var(--space-3);
+  border-left: 3px solid var(--accent);
+}
+.group-label__title {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.group-label__note {
+  margin-top: 2px;
+  color: var(--fg-muted);
+  font-size: 0.85rem;
+}
+
+.prompt {
+  max-height: 14em;
+  overflow: auto;
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Activity feed */
+.activity {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 420px;
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.activity__count {
+  margin-bottom: var(--space-2);
+  font-size: 0.85rem;
+}
+.activity__item {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--space-3);
+  padding: 8px var(--space-4);
+  border-bottom: 1px solid var(--border);
+}
+.activity__item:last-child {
+  border-bottom: 0;
+}
+.activity__item time {
+  color: var(--fg-subtle);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+.activity__summary {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+.activity__result {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+@media (max-width: 640px) {
+  .activity__item {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .activity__summary,
+  .activity__result {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+}
+
+/* Changed files */
+.changes__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+.changes {
+  display: grid;
+  grid-template-columns: minmax(200px, 300px) minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+@media (max-width: 780px) {
+  .changes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.changes__tree {
+  padding: var(--space-2);
+  max-height: 480px;
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.tree,
+.tree__children {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tree__children {
+  margin-left: var(--space-3);
+  padding-left: var(--space-2);
+  border-left: 1px solid var(--border);
+}
+.tree__dir,
+.tree__file {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 4px var(--space-2);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.88rem;
+  text-align: left;
+  cursor: pointer;
+}
+.tree__dir {
+  color: var(--fg-muted);
+}
+.tree__dir:hover,
+.tree__file:hover {
+  background: var(--surface-raised);
+}
+.tree__file[aria-current="true"] {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.tree__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+}
+.tree__counts {
+  display: inline-flex;
+  gap: var(--space-2);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+.file-status {
+  flex: none;
+  width: 1.4em;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+.file-status--added {
+  color: var(--ok);
+}
+.file-status--modified {
+  color: var(--warn);
+}
+.file-status--deleted {
+  color: var(--bad);
+}
+.count {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+}
+.count--add {
+  color: var(--ok);
+}
+.count--del {
+  color: var(--bad);
+}
+
+/* Diff viewer: colour is reinforced by the leading +/- characters, which stay in the text. */
+.diffpane {
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.diffpane__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 10px var(--space-4);
+  border-bottom: 1px solid var(--border);
+}
+.diffpane__head code {
+  overflow-wrap: anywhere;
+}
+.diffpane__note {
+  padding: var(--space-4);
+}
+.diff {
+  margin: 0;
+  padding: var(--space-2) 0;
+  max-height: 520px;
+  overflow: auto;
+  background: var(--bg);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+.diff__line {
+  display: block;
+  padding: 0 var(--space-4);
+  white-space: pre;
+  min-width: max-content;
+}
+.diff__line--add {
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+}
+.diff__line--del {
+  background: color-mix(in srgb, var(--bad) 14%, transparent);
+}
+.diff__line--hunk {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.diff__line--file,
+.diff__line--meta {
+  color: var(--fg-subtle);
+}
+.activity__item .tag {
+  justify-self: start;
 }

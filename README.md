@@ -2,24 +2,29 @@
 
 Understand what your coding agent built, how it works, and why.
 
-> **Status: early development (Phase 1 vertical slice).** Today ScribeRun records a structured,
-> agent-written report of a Claude Code task and shows it in a local dashboard. Live monitoring,
-> per-run diffs and richer visualizations are not implemented yet.
+> **Status: early development.** ScribeRun observes Claude Code coding runs through hooks (live
+> activity, files changed, per-run diffs) and stores the agent's own explanation of the task when
+> it reports one. Behavioral diagrams and deep dives are not implemented yet.
 
 ## How it works
 
 ```
-Claude Code ──stdio──> scriberun.adapter (MCP tool: record_run)
-                              │ HTTP, loopback only
-                              ▼
-                    FastAPI  ──>  PostgreSQL (JSONB reports)
-                       │
-                       └── serves the React dashboard at http://localhost:8000
+Claude Code ──hooks──> python -m scriberun.hook ──┐  baseline + diffs computed on your machine
+      │                                           │  HTTP, loopback only
+      └──stdio──> scriberun.adapter (record_run) ─┤
+                                                  ▼
+                              FastAPI  ──>  PostgreSQL
+                                 │
+                                 └── serves the React dashboard at http://localhost:8000
 ```
 
-- Claude Code launches the MCP adapter; the API and PostgreSQL run in Docker Compose.
+- **Observed:** hooks record a baseline of the repository when you submit a prompt, then the tool
+  activity and the files that differ from that baseline. This is independent of the agent.
+- **Reported:** at the end of a task Claude Code can call the `record_run` MCP tool with its own
+  explanation. ScribeRun stores it as a claim; it does not verify it.
+- The hook process runs on your machine (only it can read your repository). The API and PostgreSQL
+  run in Docker Compose and never read your filesystem.
 - Everything binds to `127.0.0.1`. No telemetry, no cloud, no extra LLM or API key.
-- Reports are the agent's own explanation. ScribeRun stores them as claims; it does not verify them.
 
 ## Quickstart
 
@@ -30,22 +35,29 @@ docker compose up -d --build     # dashboard + API on http://localhost:8000, Pos
 uv sync --all-extras             # local environment for the MCP adapter and tests
 ```
 
-Register the adapter in a repository you want to monitor (a project-scoped `.mcp.json`; use a
-throwaway repo while this is under development):
+Enable monitoring in a git repository you want to watch (use a throwaway repo while this is
+under development). From the ScribeRun checkout:
 
-```json
-{
-  "mcpServers": {
-    "scriberun": {
-      "command": "/absolute/path/to/scriberun/.venv/bin/python",
-      "args": ["-m", "scriberun.adapter"]
-    }
-  }
-}
+```bash
+uv run scriberun init --repo /path/to/your/repo
 ```
 
-Then ask Claude Code to call the `record_run` tool with a run id (a UUID) when it finishes a task.
-Open <http://localhost:8000> to see the report.
+This merges ScribeRun's hooks into `/path/to/your/repo/.claude/settings.local.json` (the personal,
+per-developer settings file) and prints the next steps. It changes nothing else in the repository.
+That file contains a machine-specific path: do not commit it. Remove everything with
+`uv run scriberun uninit --repo /path/to/your/repo`.
+
+To also receive Claude's own explanation of each task, register the MCP tool once per repository
+(run inside it; `init` prints the exact command):
+
+```bash
+claude mcp add --scope local scriberun -- /absolute/path/to/scriberun/.venv/bin/python -m scriberun.adapter
+```
+
+Restart Claude Code in that repository and use it normally. Open <http://localhost:8000>: a run
+appears as soon as ScribeRun observes a file change (or receives a report), and updates while
+Claude works. Claude is told each prompt's run id through the hook, so its report lands on the
+same run.
 
 To stop: `docker compose down` (add `-v` to also delete stored reports).
 
@@ -60,11 +72,61 @@ cd frontend && npm ci && npm run typecheck && npm test && npm run build
 
 Frontend dev server: `cd frontend && npm run dev` (proxies `/api` to `127.0.0.1:8000`).
 
+An optional end-to-end test drives a real `claude -p` session through the hooks and the MCP
+adapter in a disposable repository (a few cents of API usage; skipped by default):
+
+```bash
+SCRIBERUN_E2E_CLAUDE=1 SCRIBERUN_REQUIRE_DB=1 uv run pytest tests/test_e2e_claude.py -s
+```
+
+## What is observed, and what is not
+
+- **Runs:** one prompt is one potential run. A run appears in the history once a file change is
+  observed or a report arrives. A prompt that changes nothing and gets no report is deleted when
+  Claude stops; its prompt and activity are not kept.
+- **Changes:** files that differ from the repository as it was when the prompt was submitted. Your
+  own uncommitted edits made before the prompt are part of the baseline and are never attributed to
+  the run (a plain `git diff HEAD` would get this wrong). Added, modified and deleted files get a
+  unified text diff.
+- **Activity:** a one-line summary per tool call (repo-relative path, or the first line of a command
+  with obvious secrets masked) and the outcome (e.g. exit code). File contents and command output
+  are never stored.
+- **States:** `Running`, `Stopped` (Claude stopped responding; this does not mean the work is
+  correct), `Interrupted`, `Errored`, and `No recent activity` after 30 minutes without events.
+  Claude Code does not fire its stop hook when you press Esc, so an interrupted run is closed by
+  your next prompt or when the session ends.
+- **Not verified:** ScribeRun does not run tests or check behavior. Command exit codes show that a
+  command ran. The "Independent verification" panel stays "Not verified".
+
+### Limitations
+
+- Only files git considers tracked or untracked-and-not-ignored are tracked. Edits to ignored files
+  (build output, `node_modules`) are not seen. Symlinks are skipped.
+- Binary, very large (over 1 MiB) and likely-sensitive files (`.env`, keys, `*.pem`, ...) are
+  recorded as changed by path only, with no content or diff. Baseline and diff sizes are capped;
+  when a cap is hit the run is marked as partial.
+- Changes are detected by size and modification time, then content hash. A same-size edit that
+  keeps the same timestamp is not detected.
+- If you or another process edit files during a run, those changes appear in the run's diff.
+  ScribeRun does not attribute authorship. Two Claude sessions in one repository see each other's
+  edits.
+- If the API is down while Claude works, activity entries from that period are lost; the next
+  event restores the run and sends the complete list of changed files.
+- Secret masking in commands is best-effort pattern matching.
+- Hooks run synchronously and add a small delay (a process start plus a file scan) to each tool
+  call. Large repositories take longer at prompt time while the baseline is taken.
+
 ## Privacy and security notes
 
-- Reports contain text derived from your prompts and code. They are stored only in your local
-  PostgreSQL volume.
-- The API accepts only loopback `Host` headers, requires JSON bodies, and limits request size.
+- Prompts, diffs and reports contain text derived from your code. They are stored only in your
+  local PostgreSQL volume. Baseline copies of text files are kept under `~/.scriberun`
+  (override with `SCRIBERUN_HOME`, mode `0700`) only while a run is active, then deleted; stale
+  ones are pruned after `SCRIBERUN_RETENTION_DAYS` (default 7).
+- Hooks never block or fail Claude Code: every error path exits successfully and prints nothing.
+  The hook refuses any non-loopback `SCRIBERUN_API_URL`.
+- The API accepts only loopback `Host` headers, requires JSON bodies, and limits request size
+  (larger for the hook endpoints, which carry diffs). It has no authentication: any local process
+  can post to it.
 - The adapter refuses to send reports to any non-loopback URL.
 - The database password in `docker-compose.yml` is a local-only default; the port is published on
   loopback only. Override values via `.env` (see `.env.example`).

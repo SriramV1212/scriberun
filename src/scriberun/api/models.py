@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
+from scriberun.monitor_schemas import BaselineInfo
 from scriberun.schemas import RunReport
 
 
@@ -20,7 +21,9 @@ class RepositorySummary(BaseModel):
 class RunSummary(BaseModel):
     run_id: UUID
     repository: RepositorySummary
-    # What ScribeRun itself observed about the run ('unobserved' = report only, no hook data).
+    # What ScribeRun itself observed: running | stopped | interrupted | errored | stale, or
+    # 'unobserved' (a report arrived with no hook evidence). 'stopped' means Claude Code stopped
+    # responding, not that the work is correct.
     state: str
     # 'received' when a structured report was saved, otherwise 'missing'.
     report_status: str
@@ -29,6 +32,13 @@ class RunSummary(BaseModel):
     summary: str | None
     created_at: datetime
     updated_at: datetime
+    session_id: UUID | None = None
+    # Observed by hooks (independent of the report): any file change seen, and how many files
+    # currently differ from the run's baseline.
+    code_changed: bool = False
+    files_changed: int = 0
+    # First characters of the prompt (observed runs only); the full prompt is on RunDetail.
+    prompt_excerpt: str | None = None
 
     @classmethod
     def from_row(cls, row: dict[str, Any]) -> RunSummary:
@@ -45,14 +55,98 @@ class RunSummary(BaseModel):
             summary=row["summary"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
+            session_id=row["session_id"],
+            code_changed=row["code_changed"],
+            files_changed=row["files_changed"],
+            prompt_excerpt=row["prompt_excerpt"],
         )
 
 
 class RunDetail(RunSummary):
     report: RunReport | None
+    claude_session_id: str | None = None
+    prompt: str | None = None
+    prompt_id: str | None = None
+    stopped_at: datetime | None = None
+    stop_reason: str | None = None
+    baseline: BaselineInfo | None = None
+    changes_truncated: bool = False
+    snapshot_at: datetime | None = None
+    event_count: int = 0
 
     @classmethod
     def from_row(cls, row: dict[str, Any]) -> RunDetail:
         base = RunSummary.from_row(row)
         report = RunReport.model_validate(row["report"]) if row["report"] is not None else None
-        return cls(**base.model_dump(), report=report)
+        baseline = BaselineInfo.model_validate(row["baseline"]) if row["baseline"] else None
+        return cls(
+            **base.model_dump(),
+            report=report,
+            claude_session_id=row["claude_session_id"],
+            prompt=row["prompt"],
+            prompt_id=row["prompt_id"],
+            stopped_at=row["stopped_at"],
+            stop_reason=row["stop_reason"],
+            baseline=baseline,
+            changes_truncated=row["changes_truncated"],
+            snapshot_at=row["snapshot_at"],
+            event_count=row["event_count"],
+        )
+
+
+class EventOut(BaseModel):
+    id: int
+    occurred_at: datetime
+    type: str
+    tool_name: str | None
+    status: str
+    summary: str
+    detail: dict[str, Any]
+
+    @classmethod
+    def from_row(cls, row: dict[str, Any]) -> EventOut:
+        return cls(
+            id=row["id"],
+            occurred_at=row["occurred_at"],
+            type=row["event_type"],
+            tool_name=row["tool_name"],
+            status=row["status"],
+            summary=row["summary"],
+            detail=row["detail"],
+        )
+
+
+class EventList(BaseModel):
+    events: list[EventOut]
+    # Events stored for the run; may exceed len(events) when the list is limited.
+    total: int
+
+
+class FileOut(BaseModel):
+    path: str
+    change_type: str
+    # "text" has a diff; binary/oversize/sensitive/budget are recorded by path only.
+    content: str
+    additions: int
+    deletions: int
+    diff_truncated: bool
+    has_diff: bool
+    updated_at: datetime
+
+
+class FileList(BaseModel):
+    files: list[FileOut]
+    total_changed: int
+    truncated: bool
+    taken_at: datetime | None
+
+
+class FileDiff(BaseModel):
+    path: str
+    change_type: str
+    content: str
+    diff: str | None
+    additions: int
+    deletions: int
+    diff_truncated: bool
+    updated_at: datetime

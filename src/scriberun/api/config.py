@@ -8,6 +8,8 @@ from pathlib import Path
 
 DEFAULT_DATABASE_URL = "postgresql://scriberun:scriberun@127.0.0.1:5433/scriberun"
 DEFAULT_MAX_BODY_BYTES = 256 * 1024
+# Hook snapshots carry diffs, so /api/monitor/* accepts larger (still bounded) bodies.
+DEFAULT_MAX_MONITOR_BODY_BYTES = 4 * 1024 * 1024
 # Only loopback names are accepted in the Host header (mitigates DNS-rebinding against localhost).
 DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1")
 
@@ -16,6 +18,7 @@ DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1")
 class Settings:
     database_url: str = DEFAULT_DATABASE_URL
     max_body_bytes: int = DEFAULT_MAX_BODY_BYTES
+    max_monitor_body_bytes: int = DEFAULT_MAX_MONITOR_BODY_BYTES
     allowed_hosts: tuple[str, ...] = DEFAULT_ALLOWED_HOSTS
     static_dir: Path | None = None
 
@@ -26,6 +29,9 @@ class Settings:
         return cls(
             database_url=os.environ.get("SCRIBERUN_DATABASE_URL", DEFAULT_DATABASE_URL),
             max_body_bytes=int(os.environ.get("SCRIBERUN_MAX_BODY_BYTES", DEFAULT_MAX_BODY_BYTES)),
+            max_monitor_body_bytes=int(
+                os.environ.get("SCRIBERUN_MAX_MONITOR_BODY_BYTES", DEFAULT_MAX_MONITOR_BODY_BYTES)
+            ),
             allowed_hosts=tuple(h.strip() for h in hosts.split(",") if h.strip())
             if hosts
             else DEFAULT_ALLOWED_HOSTS,
