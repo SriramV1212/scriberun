@@ -105,6 +105,14 @@ MIGRATIONS: list[tuple[int, str]] = [
         );
         """,
     ),
+    (
+        3,
+        """
+        -- Development-only token metrics (see monitor_schemas.RunUsage). Nullable and unused
+        -- unless SCRIBERUN_DEV_METRICS is enabled.
+        ALTER TABLE runs ADD COLUMN usage jsonb;
+        """,
+    ),
 ]
 
 _MIGRATION_LOCK_KEY = 0x5C41BE01  # arbitrary constant identifying ScribeRun migrations
@@ -251,7 +259,7 @@ def get_run(conn: Connection[dict[str, Any]], run_id: UUID) -> dict[str, Any] | 
         f"""
         SELECT {_RUN_COLUMNS},
                sess.claude_session_id, r.prompt, r.prompt_id, r.stopped_at, r.stop_reason,
-               r.baseline, r.changes_truncated, r.snapshot_at, r.event_count,
+               r.baseline, r.changes_truncated, r.snapshot_at, r.event_count, r.usage,
                rep.payload AS report
         {_RUN_FROM}
         LEFT JOIN sessions sess ON sess.id = r.session_id

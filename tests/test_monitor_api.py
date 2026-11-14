@@ -376,7 +376,7 @@ def test_stopping_a_coding_run_keeps_it_with_its_evidence(client: TestClient) ->
     response = finish(
         client, run_id, changes=snapshot([file_change(), file_change("b.py")], now(5))
     )
-    assert response.json() == {"run_id": run_id, "status": "finished"}
+    assert response.json() == {"run_id": run_id, "status": "finished", "usage_requested": False}
     detail = client.get(f"/api/runs/{run_id}").json()
     assert detail["state"] == "stopped" and detail["stopped_at"] and detail["files_changed"] == 2
     assert detail["report"] is None and detail["report_status"] == "missing"
@@ -474,7 +474,7 @@ def test_report_only_runs_remain_unobserved_and_listed(client: TestClient) -> No
 # -- upgrading an existing database ---------------------------------------------------------------
 
 
-def test_migration_two_preserves_phase_one_data(test_database_url: str) -> None:
+def test_later_migrations_preserve_phase_one_data(test_database_url: str) -> None:
     """Existing PostgreSQL data (runs and reports) survives the Phase 2 migration."""
     from scriberun.schemas import RunReport
 
@@ -504,7 +504,7 @@ def test_migration_two_preserves_phase_one_data(test_database_url: str) -> None:
         )
 
     settings = Settings(database_url=test_database_url, allowed_hosts=("testserver",))
-    with TestClient(create_app(settings)) as c:  # startup applies migration 2
+    with TestClient(create_app(settings)) as c:  # startup applies the later migrations
         detail = c.get(f"/api/runs/{run_id}").json()
         assert detail["state"] == "unobserved" and detail["report"]["run_id"] == str(run_id)
         assert detail["repository"]["path"] == "/old/repo" and detail["files_changed"] == 0
@@ -514,4 +514,4 @@ def test_migration_two_preserves_phase_one_data(test_database_url: str) -> None:
         assert len(c.get("/api/runs").json()) == 2
     with psycopg.connect(test_database_url) as conn:
         versions = [r[0] for r in conn.execute("SELECT version FROM schema_migrations ORDER BY 1")]
-        assert versions == [1, 2]
+        assert versions == [1, 2, 3]

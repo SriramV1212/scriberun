@@ -219,18 +219,13 @@ def fill_repo_path(payload: dict[str, Any], repo: Path) -> dict[str, Any]:
     return json.loads(json.dumps(payload).replace("{repo}", str(repo)))
 
 
-@pytest.fixture
-def live_api(clean_db: str) -> Iterator[str]:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
+def _serve(settings: Settings) -> Iterator[str]:
+    """Run the real API under uvicorn on a free loopback port for the duration of a test."""
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
     server = uvicorn.Server(
-        uvicorn.Config(
-            create_app(Settings(database_url=clean_db)),
-            host="127.0.0.1",
-            port=port,
-            log_level="warning",
-        )
+        uvicorn.Config(create_app(settings), host="127.0.0.1", port=port, log_level="warning")
     )
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
@@ -241,3 +236,14 @@ def live_api(clean_db: str) -> Iterator[str]:
     yield f"http://127.0.0.1:{port}"
     server.should_exit = True
     thread.join(timeout=10)
+
+
+@pytest.fixture
+def live_api(clean_db: str) -> Iterator[str]:
+    yield from _serve(Settings(database_url=clean_db))
+
+
+@pytest.fixture
+def live_api_dev(clean_db: str) -> Iterator[str]:
+    """The API with development-only token metrics enabled."""
+    yield from _serve(Settings(database_url=clean_db, dev_metrics=True))

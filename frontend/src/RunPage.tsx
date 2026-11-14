@@ -3,6 +3,7 @@ import { fetchRun } from "./api";
 import { formatAbsolute, formatDuration, formatRelative, stateLabel, stateNote, titleFromSummary } from "./format";
 import { useDocumentTitle, usePolling } from "./hooks";
 import { ActivitySection, ChangesSection, GroupLabel, PromptSection } from "./Observed";
+import { UsageSection } from "./Usage";
 import { Badge, Notice, OutcomeBadge, RunStatusBadge, Section, StateBadge } from "./ui";
 import type { BehaviorChange, Decision, ReportNode, RunDetail, RunReport } from "./types";
 
@@ -293,6 +294,7 @@ function RunDetailView({ run, title }: { run: RunDetail; title: string }) {
       <div className="detail">
         <div className="detail__main">
           <StatusStrip run={run} />
+          {run.state === "unobserved" && <UsageSection run={run} />}
           {run.state !== "unobserved" && (
             <>
               <GroupLabel
@@ -302,6 +304,7 @@ function RunDetailView({ run, title }: { run: RunDetail; title: string }) {
               {run.prompt && <PromptSection prompt={run.prompt} />}
               <ActivitySection run={run} />
               <ChangesSection run={run} />
+              <UsageSection run={run} />
               <GroupLabel
                 title="Reported by the agent"
                 note="The agent's own explanation. It is a claim, not verified evidence."

@@ -21,6 +21,8 @@ class Settings:
     max_monitor_body_bytes: int = DEFAULT_MAX_MONITOR_BODY_BYTES
     allowed_hosts: tuple[str, ...] = DEFAULT_ALLOWED_HOSTS
     static_dir: Path | None = None
+    # Development-only token metrics: off unless explicitly enabled.
+    dev_metrics: bool = False
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -36,4 +38,6 @@ class Settings:
             if hosts
             else DEFAULT_ALLOWED_HOSTS,
             static_dir=Path(static) if static else None,
+            dev_metrics=os.environ.get("SCRIBERUN_DEV_METRICS", "").strip().lower()
+            in {"1", "true", "yes", "on"},
         )

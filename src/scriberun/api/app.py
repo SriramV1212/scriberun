@@ -20,7 +20,7 @@ from scriberun import __version__
 from scriberun.api import db, models, monitor_db
 from scriberun.api.config import Settings
 from scriberun.api.limits import BodySizeLimitMiddleware
-from scriberun.monitor_schemas import EventSubmission, RunFinish, RunStart
+from scriberun.monitor_schemas import EventSubmission, RunFinish, RunStart, RunUsage
 from scriberun.schemas import ReportSubmission
 
 log = logging.getLogger("scriberun.api")
@@ -40,6 +40,8 @@ class RunFinished(BaseModel):
     run_id: UUID
     # 'discarded': no file change and no report, so the run was not a coding run and was deleted.
     status: Literal["finished", "discarded"]
+    # True only in development-metrics mode for a kept run: the hook then sends token usage.
+    usage_requested: bool = False
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -124,7 +126,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             row = db.get_run(conn, run_id)
         if row is None:
             raise HTTPException(status_code=404, detail="run not found")
-        return models.RunDetail.from_row(row)
+        return models.RunDetail.from_row(row, dev_metrics=settings.dev_metrics)
 
     @app.post("/api/monitor/runs")
     def start_run(start: RunStart, request: Request) -> RunStarted:
@@ -155,7 +157,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if status == "not_found":
             raise HTTPException(status_code=404, detail="run not found")
         log.info("run finished", extra={"run_id": str(run_id), "status": status})
-        return RunFinished(run_id=run_id, status=status)  # type: ignore[arg-type]
+        return RunFinished(
+            run_id=run_id,
+            status=status,  # type: ignore[arg-type]
+            usage_requested=settings.dev_metrics and status == "finished",
+        )
+
+    if settings.dev_metrics:
+        # Registered only in development-metrics mode: otherwise this surface does not exist
+        # (not even a validation error would reveal it).
+        @app.post("/api/monitor/runs/{run_id}/usage")
+        def set_run_usage(run_id: UUID, usage: RunUsage, request: Request) -> dict[str, str]:
+            with pool_of(request).connection() as conn:
+                found = monitor_db.set_usage(conn, run_id, usage)
+            if not found:
+                raise HTTPException(status_code=404, detail="run not found")
+            log.info("usage recorded", extra={"run_id": str(run_id), "status": usage.completeness})
+            return {"status": "recorded"}
 
     @app.get("/api/runs/{run_id}/events")
     def run_events(

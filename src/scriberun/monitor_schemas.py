@@ -150,3 +150,50 @@ class RunFinish(_Strict):
     changes: ChangeSnapshot | None = None
 
     check_reason = field_validator("reason")(_no_nul)
+
+
+# -- development-only token metrics ----------------------------------------------------------------
+
+UsageNote = Literal[
+    "transcript_unavailable",
+    "offset_unavailable",
+    "prompt_boundary_guessed",
+    "read_truncated",
+    "unparseable_lines",
+    "usage_without_message_id",
+    "subagents_used",
+]
+_TOKENS = Field(ge=0, le=10**13)
+
+
+class TokenCounts(_Strict):
+    input: int = _TOKENS  # fresh (uncached) input
+    output: int = _TOKENS
+    cache_creation: int = _TOKENS
+    cache_read: int = _TOKENS
+
+
+class ReportCost(_Strict):
+    """Size of the record_run call. Only ``message_output_tokens`` is exact, and it is an upper
+    bound; ``estimated_tokens`` is derived from the size of the call's arguments."""
+
+    calls: int = Field(ge=1, le=1000)
+    input_chars: int = _TOKENS
+    estimated_tokens: int = _TOKENS
+    message_output_tokens: int = _TOKENS
+
+
+class RunUsage(_Strict):
+    """Token usage of one prompt, measured from the local transcript (numbers only)."""
+
+    measured_at: AwareDatetime
+    completeness: Literal["complete", "partial", "unavailable"]
+    notes: list[UsageNote] = Field(default_factory=list, max_length=len(UsageNote.__args__))
+    tokens: TokenCounts
+    model_turns: int = Field(ge=0, le=10**7)
+    models: list[Annotated[str, StringConstraints(min_length=1, max_length=100)]] = Field(
+        default_factory=list, max_length=5
+    )
+    report: ReportCost | None = None
+
+    check_models = field_validator("models")(lambda v: [_no_nul(m) or "" for m in v])

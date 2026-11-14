@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
-from scriberun.monitor_schemas import BaselineInfo
+from scriberun.monitor_schemas import BaselineInfo, RunUsage
 from scriberun.schemas import RunReport
 
 
@@ -73,9 +73,13 @@ class RunDetail(RunSummary):
     changes_truncated: bool = False
     snapshot_at: datetime | None = None
     event_count: int = 0
+    # Development-only token metrics. Both stay at their defaults unless the server runs with
+    # SCRIBERUN_DEV_METRICS enabled (the route fills them in), so normal responses are unchanged.
+    dev_metrics: bool = False
+    usage: RunUsage | None = None
 
     @classmethod
-    def from_row(cls, row: dict[str, Any]) -> RunDetail:
+    def from_row(cls, row: dict[str, Any], *, dev_metrics: bool = False) -> RunDetail:
         base = RunSummary.from_row(row)
         report = RunReport.model_validate(row["report"]) if row["report"] is not None else None
         baseline = BaselineInfo.model_validate(row["baseline"]) if row["baseline"] else None
@@ -91,6 +95,10 @@ class RunDetail(RunSummary):
             changes_truncated=row["changes_truncated"],
             snapshot_at=row["snapshot_at"],
             event_count=row["event_count"],
+            dev_metrics=dev_metrics,
+            usage=RunUsage.model_validate(row["usage"])
+            if dev_metrics and row.get("usage")
+            else None,
         )
 
 

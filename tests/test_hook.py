@@ -25,13 +25,21 @@ class FakeApi:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.down = False
         self.scripted: dict[str, list[int]] = {}
+        self.replies: dict[str, dict[str, Any]] = {}  # response objects by path suffix
 
     def post(self, path: str, body: dict[str, Any], timeout: float = 3.0) -> int | None:
+        return self.post_json(path, body, timeout)[0]
+
+    def post_json(
+        self, path: str, body: dict[str, Any], timeout: float = 3.0
+    ) -> tuple[int | None, dict[str, Any] | None]:
         self.calls.append((path, body))
         if self.down:
-            return None
-        queue = self.scripted.get(path.rsplit("/", 1)[-1])
-        return queue.pop(0) if queue else 200
+            return None, None
+        suffix = path.rsplit("/", 1)[-1]
+        queue = self.scripted.get(suffix)
+        status = queue.pop(0) if queue else 200
+        return status, (self.replies.get(suffix) if status == 200 else None) or {}
 
     def paths(self) -> list[str]:
         return [p.replace(f"/{self.run_id}", "/{id}") for p, _ in self.calls]
