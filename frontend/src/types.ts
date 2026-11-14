@@ -87,6 +87,35 @@ export interface BaselineInfo {
   note: string | null;
 }
 
+/** Why a token measurement may be incomplete (closed set, mirrored from the API). */
+export type UsageNote =
+  | "transcript_unavailable"
+  | "offset_unavailable"
+  | "prompt_boundary_guessed"
+  | "read_truncated"
+  | "unparseable_lines"
+  | "usage_without_message_id"
+  | "subagents_used";
+
+/** Development-only token usage of one prompt, measured from the local transcript. */
+export interface RunUsage {
+  measured_at: string;
+  completeness: "complete" | "partial" | "unavailable";
+  notes: UsageNote[];
+  tokens: { input: number; output: number; cache_creation: number; cache_read: number };
+  model_turns: number;
+  models: string[];
+  /** Size of the record_run call; null when the run made none. */
+  report: {
+    calls: number;
+    input_chars: number;
+    /** Estimated from the size of the call's arguments. */
+    estimated_tokens: number;
+    /** Exact, but an upper bound: the same message may also hold thinking or text. */
+    message_output_tokens: number;
+  } | null;
+}
+
 export interface RunDetail extends RunSummary {
   report: RunReport | null;
   claude_session_id: string | null;
@@ -98,6 +127,9 @@ export interface RunDetail extends RunSummary {
   changes_truncated: boolean;
   snapshot_at: string | null;
   event_count: number;
+  /** True only when the server runs with development metrics enabled. */
+  dev_metrics: boolean;
+  usage: RunUsage | null;
 }
 
 export interface ActivityEvent {

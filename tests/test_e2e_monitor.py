@@ -2,7 +2,7 @@
 
 Claude Code is replaced by a script that sends it the same hook payloads (shapes captured from a
 real session) while genuinely editing files in a disposable git repository. The MCP adapter is the
-real stdio process. A real Claude session is covered by ``test_e2e_claude.py`` (opt-in).
+real stdio process. Nothing here calls a model, so these tests are free to run.
 """
 
 from __future__ import annotations

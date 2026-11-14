@@ -1,0 +1,14 @@
+{
+ "source": "claude -p --output-format json usage for the same session",
+ "tokens": {
+  "input": 10,
+  "output": 1170,
+  "cache_creation": 14179,
+  "cache_read": 73218
+ },
+ "record_run": {
+  "calls": 1,
+  "input_chars": 1402,
+  "message_output_tokens": 624
+ }
+}

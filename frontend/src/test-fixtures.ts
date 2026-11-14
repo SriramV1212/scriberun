@@ -21,5 +21,7 @@ export function asDetail(summary: RunSummary, report: RunReport | null): RunDeta
     changes_truncated: false,
     snapshot_at: null,
     event_count: 0,
+    dev_metrics: false,
+    usage: null,
   };
 }

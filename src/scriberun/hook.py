@@ -69,7 +69,10 @@ class ApiClient:
     def __init__(self, base_url: str) -> None:
         self.base_url = base_url
 
-    def post(self, path: str, body: dict[str, Any], timeout: float = EVENT_TIMEOUT) -> int | None:
+    def post_json(
+        self, path: str, body: dict[str, Any], timeout: float = EVENT_TIMEOUT
+    ) -> tuple[int | None, dict[str, Any] | None]:
+        """POST and return ``(status, response object)``; the object is None unless it parses."""
         request = urllib.request.Request(  # noqa: S310 - scheme and host validated by resolve_api_url
             f"{self.base_url}{path}",
             data=json.dumps(body).encode("utf-8"),
@@ -78,11 +81,19 @@ class ApiClient:
         )
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
-                return int(response.status)
+                status = int(response.status)
+                try:
+                    parsed = json.loads(response.read(1_000_000))
+                except ValueError:
+                    parsed = None
+                return status, parsed if isinstance(parsed, dict) else None
         except urllib.error.HTTPError as exc:
-            return int(exc.code)
+            return int(exc.code), None
         except (urllib.error.URLError, OSError, TimeoutError):
-            return None
+            return None, None
+
+    def post(self, path: str, body: dict[str, Any], timeout: float = EVENT_TIMEOUT) -> int | None:
+        return self.post_json(path, body, timeout)[0]
 
 
 @dataclass
@@ -113,19 +124,20 @@ def _ensure_start(ctx: Context, session_id: str, pointer: dict[str, Any]) -> boo
 
 def _deliver(
     ctx: Context, session_id: str, pointer: dict[str, Any], suffix: str, body: dict[str, Any]
-) -> bool:
+) -> dict[str, Any] | None:
     """POST to the run's endpoint, (re)creating the run first if the server does not know it.
 
-    The server never needs hook state to be complete: each snapshot is a full picture of the
-    changes so far, so a missed delivery only loses activity entries, not file changes.
+    Returns the server's response object on success, else None. The server never needs hook
+    state to be complete: each snapshot is a full picture of the changes so far, so a missed
+    delivery only loses activity entries, not file changes.
     """
     if not pointer.get("start_delivered") and not _ensure_start(ctx, session_id, pointer):
-        return False
+        return None
     path = f"/api/monitor/runs/{pointer['run_id']}/{suffix}"
-    status = ctx.api.post(path, body)
+    status, reply = ctx.api.post_json(path, body)
     if status == 404 and _ensure_start(ctx, session_id, pointer):
-        status = ctx.api.post(path, body)
-    return status == 200
+        status, reply = ctx.api.post_json(path, body)
+    return (reply or {}) if status == 200 else None
 
 
 def _take_snapshot(ctx: Context, pointer: dict[str, Any]) -> dict[str, Any] | None:
@@ -143,6 +155,24 @@ def _take_snapshot(ctx: Context, pointer: dict[str, Any]) -> dict[str, Any] | No
 # -- event handlers ---------------------------------------------------------------------------
 
 
+def _transcript_info(payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Where this session's transcript is and how long it is right now (a byte offset).
+
+    Only a ``stat``: nothing is read here. The offset lets a later token measurement look at just
+    what was appended during this prompt.
+    """
+    path = payload.get("transcript_path")
+    if not isinstance(path, str) or not path.endswith(".jsonl"):
+        return None
+    try:
+        size: int | None = os.stat(path).st_size
+    except FileNotFoundError:
+        size = 0  # a brand-new session: the transcript is created after this hook, from byte 0
+    except OSError:
+        size = None
+    return {"path": path, "offset": size}
+
+
 def _on_prompt(ctx: Context, payload: dict[str, Any], session_id: str) -> None:
     prompt_id = payload.get("prompt_id") if isinstance(payload.get("prompt_id"), str) else None
     pointer = ctx.state.load_session(session_id)
@@ -151,7 +181,14 @@ def _on_prompt(ctx: Context, payload: dict[str, Any], session_id: str) -> None:
             _emit_context(pointer["run_id"])  # same prompt delivered twice: keep the same run
             return
         # The previous prompt never reached Stop (interrupted or crashed).
-        _finish(ctx, session_id, pointer, "interrupted", "superseded by a new prompt")
+        _finish(
+            ctx,
+            session_id,
+            pointer,
+            "interrupted",
+            "superseded by a new prompt",
+            payload.get("transcript_path"),
+        )
 
     env_dir = os.environ.get("CLAUDE_PROJECT_DIR")
     start_dir = None if env_dir else Path(str(payload.get("cwd") or Path.cwd()))
@@ -168,6 +205,7 @@ def _on_prompt(ctx: Context, payload: dict[str, Any], session_id: str) -> None:
         "prompt_id": prompt_id,
         "finished": False,
         "start_delivered": False,
+        "transcript": _transcript_info(payload),
         "start": {
             "run_id": run_id,
             "repository": {"path": str(root), "name": root.name or str(root)},
@@ -231,8 +269,32 @@ def _on_tool(ctx: Context, payload: dict[str, Any], session_id: str, failed: boo
     _deliver(ctx, session_id, pointer, "events", {"event": event, "changes": changes})
 
 
+def _report_usage(ctx: Context, pointer: dict[str, Any], fallback_path: object) -> None:
+    """Development-only: send this prompt's token usage (numbers only) to the API.
+
+    Called only when the API asked for it, so with development metrics off no transcript is ever
+    opened. Any failure is swallowed: metrics must never interfere with run monitoring.
+    """
+    try:
+        from scriberun.monitor.usage import collect_usage  # lazy: keeps normal hooks light
+
+        info = pointer.get("transcript") or {}
+        usage = collect_usage(
+            info.get("path") or fallback_path, info.get("offset"), pointer.get("prompt_id")
+        )
+        status = ctx.api.post(f"/api/monitor/runs/{pointer['run_id']}/usage", usage)
+        _debug(f"usage sent (status={status}, completeness={usage['completeness']})")
+    except Exception as exc:  # fail open
+        _debug(f"usage error ({type(exc).__name__})")
+
+
 def _finish(
-    ctx: Context, session_id: str, pointer: dict[str, Any], state: str, reason: str | None
+    ctx: Context,
+    session_id: str,
+    pointer: dict[str, Any],
+    state: str,
+    reason: str | None,
+    transcript_path: object = None,
 ) -> None:
     body = {
         "state": state,
@@ -240,11 +302,13 @@ def _finish(
         "finished_at": _iso(),
         "changes": _take_snapshot(ctx, pointer),
     }
-    _deliver(ctx, session_id, pointer, "finish", body)
+    reply = _deliver(ctx, session_id, pointer, "finish", body)
     latest = ctx.state.load_session(session_id) or pointer
     latest["finished"] = True
     ctx.state.save_session(session_id, latest)
     ctx.state.delete_baseline(pointer["run_id"])
+    if reply and reply.get("usage_requested") is True:
+        _report_usage(ctx, pointer, transcript_path)
     ctx.state.prune()
 
 
@@ -258,12 +322,14 @@ def handle(payload: dict[str, Any], ctx: Context) -> None:
     elif event in {"Stop", "StopFailure", "SessionEnd"}:
         pointer = ctx.state.load_session(session_id)
         if pointer is not None and not pointer.get("finished"):
+            path = payload.get("transcript_path")
             if event == "Stop":
-                _finish(ctx, session_id, pointer, "stopped", None)
+                _finish(ctx, session_id, pointer, "stopped", None, path)
             elif event == "StopFailure":
-                _finish(ctx, session_id, pointer, "errored", str(payload.get("error") or "error"))
+                error = str(payload.get("error") or "error")
+                _finish(ctx, session_id, pointer, "errored", error, path)
             else:
-                _finish(ctx, session_id, pointer, "interrupted", "session ended")
+                _finish(ctx, session_id, pointer, "interrupted", "session ended", path)
         if event == "SessionEnd":
             ctx.state.delete_session(session_id)
 

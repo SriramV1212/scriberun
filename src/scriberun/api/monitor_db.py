@@ -10,7 +10,13 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 
 from scriberun.api.db import RunRepositoryConflict, _required, upsert_repository
-from scriberun.monitor_schemas import ChangeSnapshot, EventSubmission, RunFinish, RunStart
+from scriberun.monitor_schemas import (
+    ChangeSnapshot,
+    EventSubmission,
+    RunFinish,
+    RunStart,
+    RunUsage,
+)
 
 log = logging.getLogger("scriberun.monitor")
 
@@ -215,6 +221,15 @@ def finish_run(conn: Connection[Row], run_id: UUID, finish: RunFinish) -> str:
         else:
             conn.execute("UPDATE runs SET updated_at = now() WHERE id = %s", (run_id,))
         return "finished"
+
+
+def set_usage(conn: Connection[Row], run_id: UUID, usage: RunUsage) -> bool:
+    """Store development-only token metrics (replaces earlier ones). False if no such run."""
+    row = conn.execute(
+        "UPDATE runs SET usage = %s WHERE id = %s RETURNING id",
+        (Jsonb(usage.model_dump(mode="json")), run_id),
+    ).fetchone()
+    return row is not None
 
 
 # -- reads ---------------------------------------------------------------------------------

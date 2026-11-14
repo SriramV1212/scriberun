@@ -31,6 +31,8 @@ services:
       # the host loopback only (below), so nothing is reachable from the LAN.
       SCRIBERUN_HOST: 0.0.0.0
       SCRIBERUN_STATIC_DIR: /app/static
+      # Development-only token metrics; empty (the default) means off. See README.
+      SCRIBERUN_DEV_METRICS: ${SCRIBERUN_DEV_METRICS:-}
     ports:
       - "127.0.0.1:${SCRIBERUN_PORT:-8000}:8000"
 

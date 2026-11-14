@@ -967,3 +967,61 @@ code {
 .activity__item .tag {
   justify-self: start;
 }
+
+/* Development-only token usage */
+.usage {
+  display: grid;
+  gap: var(--space-3);
+}
+.usage__status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+.usage__notes {
+  margin: 0;
+  padding-left: var(--space-5);
+  color: var(--warn);
+  font-size: 0.9rem;
+}
+.usage__figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+}
+.usage__figures > div {
+  padding: 10px var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.usage__figures dt {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-subtle);
+}
+.usage__figures dd {
+  margin: 2px 0 0;
+  font-family: var(--font-mono);
+  font-size: 1.05rem;
+}
+.usage__report {
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.usage__report-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: 600;
+  margin-bottom: var(--space-1);
+}
+.usage__footnote {
+  font-size: 0.85rem;
+}

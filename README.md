@@ -72,11 +72,37 @@ cd frontend && npm ci && npm run typecheck && npm test && npm run build
 
 Frontend dev server: `cd frontend && npm run dev` (proxies `/api` to `127.0.0.1:8000`).
 
-An optional end-to-end test drives a real `claude -p` session through the hooks and the MCP
-adapter in a disposable repository (a few cents of API usage; skipped by default):
+### Token usage metrics (development only)
+
+Contributors can measure how many tokens a Claude Code run used, including what the `record_run`
+report costs. This is **off by default**: with it off no transcript is ever opened, nothing extra
+is stored and the dashboard shows no metrics.
 
 ```bash
-SCRIBERUN_E2E_CLAUDE=1 SCRIBERUN_REQUIRE_DB=1 uv run pytest tests/test_e2e_claude.py -s
+echo "SCRIBERUN_DEV_METRICS=1" >> .env     # read by docker compose
+docker compose up -d                        # restart the API with it enabled
+```
+
+When the API runs with the flag set, it asks the hook for usage at the end of each kept run. The
+hook then reads only what Claude Code appended to its local transcript during that prompt and
+sends **numbers only** (input, output, cache-creation and cache-read tokens, model turns, and the
+size of the `record_run` call). No conversation content is stored or logged, no extra model calls
+are made, and no dollar costs are calculated. Each run page then gets a "Token usage
+(development)" section.
+
+How to read it:
+
+- Token totals are exact counts from the transcript, with repeated usage records deduplicated.
+- The `record_run` figure is an **estimate** from the size of the call's arguments; the exact
+  output of the message that made the call is shown beside it as an upper bound.
+- A measurement marked "Partial" lists why (for example subagents were used, or a read limit was
+  reached). Subagent and side-call usage (such as other models) is never in the main transcript.
+- If collection fails the run is monitored exactly as before and shows "Not recorded".
+
+To inspect any transcript by prompt from the command line:
+
+```bash
+uv run python -m scriberun.monitor.usage ~/.claude/projects/<project>/<session>.jsonl
 ```
 
 ## What is observed, and what is not
