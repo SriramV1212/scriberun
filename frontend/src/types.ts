@@ -33,6 +33,23 @@ export interface RunSummary {
 export interface SourceRef {
   path: string;
   symbol: string | null;
+  /** How this file takes part in the change for the component that references it. */
+  role: string | null;
+}
+
+/** One call or hand-off between two components, as part of a behavior change. */
+export interface Interaction {
+  source: string;
+  target: string;
+  action: string;
+  /** "before": only before the change; "after": only after it; "both": unchanged. */
+  phase: "before" | "after" | "both";
+}
+
+/** A labelled dependency, read as "<this node> <label> <target>". */
+export interface Relation {
+  target: string;
+  label: string;
 }
 
 export interface BehaviorChange {
@@ -43,6 +60,12 @@ export interface BehaviorChange {
   before_steps: string[];
   after_steps: string[];
   uncertainties: string[];
+  /** Nodes that implement this change (report schema 2; empty for older reports). */
+  node_ids: string[];
+  /** How those nodes call each other, in order. Empty when the agent did not report it. */
+  interactions: Interaction[];
+  /** Files that take part in this behavior change. */
+  paths: string[];
 }
 
 export interface ReportNode {
@@ -54,6 +77,9 @@ export interface ReportNode {
   behavior_change: string;
   related_node_ids: string[];
   source_refs: SourceRef[];
+  /** Functional area shared by related components. */
+  group: string | null;
+  relations: Relation[];
 }
 
 export interface Decision {
@@ -65,6 +91,81 @@ export interface Decision {
 export interface Verification {
   check: string;
   outcome: "passed" | "failed" | "unknown";
+  /** What the agent says it saw, e.g. "42 passed". */
+  evidence: string | null;
+}
+
+export type Priority = "high" | "medium" | "low";
+
+/** Where the agent suggests starting the review. */
+export interface ReviewFocus {
+  path: string;
+  symbol: string | null;
+  why: string;
+  priority: Priority;
+}
+
+/** Something that deserves a reviewer's attention because of its consequences. */
+export interface ReviewItem {
+  title: string;
+  why: string;
+  check: string;
+  path: string;
+  symbol: string | null;
+  high: boolean;
+}
+
+export interface ReviewGuide {
+  /** Review priorities by consequence. Newer reports; older ones use `start_here`. */
+  items: ReviewItem[];
+  start_here: ReviewFocus[];
+  next_actions: string[];
+}
+
+/** "behavior" changes what the system does; "supporting" wiring, types, tests; "cosmetic" style, docs. */
+export type Significance = "behavior" | "supporting" | "cosmetic";
+
+/** One meaningful logic change in a file. `anchors` are snippets the viewer looks up in the diff. */
+export interface LogicChange {
+  title: string;
+  significance: Significance;
+  before: string | null;
+  after: string;
+  why: string | null;
+  consequences: string | null;
+  symbols: string[];
+  anchors: string[];
+}
+
+export interface RelatedFile {
+  path: string;
+  how: string;
+}
+
+/** The agent's explanation of a file; the observed diff comes from ScribeRun. */
+export interface FileNote {
+  path: string;
+  role: string;
+  change: string | null;
+  group: string | null;
+  significance: Significance | null;
+  why: string | null;
+  logic_changes: LogicChange[];
+  related: RelatedFile[];
+  review: string | null;
+}
+
+export interface DirectoryNote {
+  path: string;
+  role: string;
+  contribution: string | null;
+}
+
+/** An unchanged file the agent read and lists because it helps explain the change. */
+export interface ContextFile {
+  path: string;
+  role: string;
+  relevance: string;
 }
 
 export interface RunReport {
@@ -78,6 +179,12 @@ export interface RunReport {
   verification: Verification[];
   incomplete_work: string[];
   limitations: string[];
+  // Added in report schema 2. The API fills these with empty values for older reports.
+  review_guide: ReviewGuide;
+  file_notes: FileNote[];
+  invariants: string[];
+  directory_notes: DirectoryNote[];
+  context_files: ContextFile[];
 }
 
 export interface BaselineInfo {
