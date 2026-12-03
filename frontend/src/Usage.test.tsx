@@ -1,4 +1,5 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { asDetail } from "./test-fixtures";
@@ -61,6 +62,9 @@ async function openRun(detail: RunDetail | (() => RunDetail)) {
   render(<App />);
   await screen.findByRole("heading", { level: 1 });
   await waitFor(() => expect(screen.queryAllByText("Loading…")).toHaveLength(0));
+  // Token usage is secondary detail: it sits in a closed section on the overview.
+  const toggle = screen.queryByRole("button", { name: "Token usage (development only)" });
+  if (toggle) await userEvent.click(toggle);
 }
 
 beforeEach(() => {
@@ -76,6 +80,7 @@ describe("token usage panel", () => {
   it("is absent when development metrics are disabled", async () => {
     await openRun(detailOf({ dev_metrics: false, usage: null }));
     expect(screen.queryByRole("region", { name: TITLE })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Token usage/ })).toBeNull();
     expect(screen.queryByText(/token/i)).toBeNull();
   });
 

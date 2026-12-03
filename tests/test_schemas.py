@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import json
 import uuid
 
 import pytest
 from pydantic import ValidationError
 
-from conftest import make_report
+from conftest import FIXTURES, make_report, strip_defaults, v2_fields
 from scriberun.schemas import RunReport
 
 
@@ -16,7 +17,16 @@ def validate(data: dict) -> RunReport:
 def test_valid_report_round_trips() -> None:
     data = make_report()
     report = validate(data)
-    assert report.model_dump(mode="json") == data
+    dumped = report.model_dump(mode="json")
+    # Everything sent is preserved; optional version 2 fields come back empty.
+    assert RunReport.model_validate(dumped) == report
+    assert strip_defaults(dumped) == strip_defaults({**data, "schema_version": 1})
+    assert dumped["behavior_changes"][0]["node_ids"] == []
+    assert dumped["behavior_changes"][0]["interactions"] == []
+    assert dumped["nodes"][0]["relations"] == []
+    assert dumped["nodes"][0]["group"] is None
+    assert dumped["nodes"][0]["source_refs"][0]["role"] is None
+    assert dumped["verification"] == [{**data["verification"][0], "evidence": None}]
 
 
 def test_minimal_report_only_needs_status_summary_and_run_id() -> None:
@@ -44,7 +54,9 @@ def test_run_id_must_be_a_uuid() -> None:
 
 def test_wrong_schema_version_rejected() -> None:
     with pytest.raises(ValidationError):
-        validate(make_report(schema_version=2))
+        validate(make_report(schema_version=3))
+    with pytest.raises(ValidationError):
+        validate(make_report(schema_version=0))
 
 
 def test_summary_is_bounded_and_nonblank() -> None:
@@ -117,3 +129,314 @@ def test_ids_must_be_slugs(bad_id: str) -> None:
     data["behavior_changes"][0]["id"] = bad_id
     with pytest.raises(ValidationError):
         validate(data)
+
+
+# -- version 2: additive fields ------------------------------------------------------------------
+
+
+def test_stored_version_1_report_still_validates_with_empty_new_fields() -> None:
+    stored = json.loads((FIXTURES / "report_v1_stored.json").read_text())
+    report = validate(stored)
+    assert report.schema_version == 1
+    assert report.review_guide.start_here == []
+    assert report.review_guide.next_actions == []
+    assert report.file_notes == []
+    assert report.invariants == []
+    assert report.behavior_changes[0].node_ids == []
+    assert report.verification[0].evidence is None
+    assert report.behavior_changes[0].interactions == []
+    assert report.nodes[0].relations == []
+    assert report.nodes[0].group is None
+    # Nothing from the stored report is lost or rewritten.
+    assert strip_defaults(report.model_dump(mode="json")) == strip_defaults(stored)
+
+
+def test_new_reports_default_to_version_2() -> None:
+    data = make_report()
+    del data["schema_version"]
+    assert validate(data).schema_version == 2
+
+
+def test_version_2_fields_round_trip() -> None:
+    data = make_report(**v2_fields())
+    data["behavior_changes"][0]["node_ids"] = ["node-2"]
+    data["verification"][0]["evidence"] = "3 passed"
+    report = validate(data)
+    assert report.review_guide.start_here[0].priority == "high"
+    assert report.file_notes[1].change is None
+    assert report.file_notes[1].group == "Tests"
+    assert RunReport.model_validate(report.model_dump(mode="json")) == report
+
+
+def test_review_priority_defaults_to_medium_and_must_be_known() -> None:
+    data = make_report(**v2_fields())
+    del data["review_guide"]["start_here"][0]["priority"]
+    assert validate(data).review_guide.start_here[0].priority == "medium"
+    data["review_guide"]["start_here"][0]["priority"] = "urgent"
+    with pytest.raises(ValidationError):
+        validate(data)
+
+
+def test_behavior_change_must_reference_known_nodes() -> None:
+    data = make_report()
+    data["behavior_changes"][0]["node_ids"] = ["ghost"]
+    with pytest.raises(ValidationError, match="unknown node 'ghost'"):
+        validate(data)
+
+
+def test_duplicate_file_note_paths_rejected() -> None:
+    data = make_report(**v2_fields())
+    data["file_notes"].append({"path": "greeter.py", "role": "Again."})
+    with pytest.raises(ValidationError, match="duplicate id 'greeter.py' in file_notes"):
+        validate(data)
+
+
+@pytest.mark.parametrize("path", ["/etc/passwd", "../secrets", "~/x", "C:\\Windows", "a\x00b"])
+def test_version_2_paths_must_be_repo_relative(path: str) -> None:
+    for build in (
+        lambda: {"file_notes": [{"path": path, "role": "x"}]},
+        lambda: {"review_guide": {"start_here": [{"path": path, "why": "x"}]}},
+    ):
+        with pytest.raises(ValidationError):
+            validate(make_report(**build()))
+
+
+def test_version_2_fields_are_bounded_and_strict() -> None:
+    note = {"path": "a.py", "role": "x"}
+    with pytest.raises(ValidationError):
+        validate(make_report(file_notes=[{**note, "path": f"f{i}.py"} for i in range(61)]))
+    with pytest.raises(ValidationError):
+        validate(make_report(file_notes=[{**note, "role": "x" * 301}]))
+    with pytest.raises(ValidationError):
+        validate(make_report(file_notes=[{**note, "group": "g" * 61}]))
+    with pytest.raises(ValidationError):
+        validate(make_report(file_notes=[{**note, "lines": "1-5"}]))
+    with pytest.raises(ValidationError):
+        validate(make_report(invariants=["rule"] * 16))
+    with pytest.raises(ValidationError):
+        validate(
+            make_report(
+                review_guide={"start_here": [{"path": f"f{i}.py", "why": "x"} for i in range(9)]}
+            )
+        )
+    with pytest.raises(ValidationError):
+        validate(make_report(review_guide={"next_actions": ["do"] * 11}))
+
+
+# -- components and interactions -----------------------------------------------------------------
+
+
+def structured() -> dict:
+    """A report that groups its nodes, labels their relations and lists interactions."""
+    data = make_report(**v2_fields())
+    data["nodes"][0]["group"] = "Greeting"
+    data["nodes"][1]["group"] = "Greeting"
+    data["nodes"][0]["relations"] = [{"target": "node-2", "label": "exports"}]
+    data["nodes"][1]["source_refs"][0]["role"] = "Holds the new validation branch."
+    data["behavior_changes"][0]["node_ids"] = ["node-2"]
+    data["behavior_changes"][0]["interactions"] = [
+        {"source": "node-1", "target": "node-2", "action": "calls greet(name)", "phase": "both"},
+        {"source": "node-2", "target": "node-2", "action": "raises ValueError for ''"},
+    ]
+    return data
+
+
+def test_groups_relations_roles_and_interactions_round_trip() -> None:
+    report = validate(structured())
+    assert report.nodes[0].group == "Greeting"
+    assert report.nodes[0].relations[0].label == "exports"
+    assert report.nodes[1].source_refs[0].role == "Holds the new validation branch."
+    first, second = report.behavior_changes[0].interactions
+    assert (first.source, first.target, first.phase) == ("node-1", "node-2", "both")
+    assert second.phase == "after"  # the default: something the change introduced
+    assert RunReport.model_validate(report.model_dump(mode="json")) == report
+
+
+def test_relations_must_point_at_another_known_node() -> None:
+    data = structured()
+    data["nodes"][0]["relations"] = [{"target": "ghost", "label": "calls"}]
+    with pytest.raises(ValidationError, match="relation to unknown node 'ghost'"):
+        validate(data)
+    data["nodes"][0]["relations"] = [{"target": "node-1", "label": "calls"}]
+    with pytest.raises(ValidationError, match="relation to itself"):
+        validate(data)
+
+
+@pytest.mark.parametrize("end", ["source", "target"])
+def test_interactions_must_reference_known_nodes(end: str) -> None:
+    data = structured()
+    data["behavior_changes"][0]["interactions"][0][end] = "ghost"
+    with pytest.raises(ValidationError, match="interaction with unknown node 'ghost'"):
+        validate(data)
+
+
+def test_structured_fields_are_bounded_and_strict() -> None:
+    data = structured()
+    data["behavior_changes"][0]["interactions"][0]["phase"] = "sometimes"
+    with pytest.raises(ValidationError):
+        validate(data)
+
+    data = structured()
+    data["nodes"][0]["relations"] = [{"target": "node-2", "label": "x" * 61}]
+    with pytest.raises(ValidationError):
+        validate(data)
+
+    data = structured()
+    data["nodes"][0]["relations"] = [{"target": "node-2", "label": "calls"}] * 21
+    with pytest.raises(ValidationError):
+        validate(data)
+
+    data = structured()
+    step = data["behavior_changes"][0]["interactions"][0]
+    data["behavior_changes"][0]["interactions"] = [step] * 41
+    with pytest.raises(ValidationError):
+        validate(data)
+
+    data = structured()
+    data["nodes"][0]["group"] = "g" * 61
+    with pytest.raises(ValidationError):
+        validate(data)
+
+    data = structured()
+    data["behavior_changes"][0]["interactions"][0]["line"] = 12
+    with pytest.raises(ValidationError):
+        validate(data)
+
+
+# -- file-level explanations ---------------------------------------------------------------------
+
+
+def explained() -> dict:
+    """A report that explains files by their logic changes, folders and unchanged context."""
+    data = make_report(**v2_fields())
+    data["file_notes"][0].update(
+        {
+            "significance": "behavior",
+            "why": "Empty names produced a broken greeting.",
+            "logic_changes": [
+                {
+                    "title": "Empty names are rejected",
+                    "before": "Any string was formatted into the greeting.",
+                    "after": "An empty name raises ValueError before formatting.",
+                    "why": "Callers could not tell bad input from a greeting.",
+                    "consequences": "Callers that passed '' now get an exception.",
+                    "symbols": ["greet"],
+                    "anchors": ['raise ValueError("name must not be empty")'],
+                }
+            ],
+            "related": [{"path": "cli.py", "how": "Calls greet() with user input."}],
+            "review": "Check every caller handles ValueError.",
+        }
+    )
+    data["file_notes"][1]["significance"] = "supporting"
+    data["directory_notes"] = [
+        {"path": "tests", "role": "Unit tests.", "contribution": "Covers the empty name."}
+    ]
+    data["context_files"] = [
+        {"path": "cli.py", "role": "Command-line entry point.", "relevance": "Calls greet()."}
+    ]
+    data["review_guide"]["items"] = [
+        {
+            "title": "Callers that pass an empty name now fail",
+            "why": "greet('') used to return a string; it now raises.",
+            "check": "Search for callers that may pass user input unchecked.",
+            "path": "greeter.py",
+            "symbol": "greet",
+            "high": True,
+        }
+    ]
+    data["behavior_changes"][0]["paths"] = ["greeter.py", "cli.py"]
+    return data
+
+
+def test_file_explanations_round_trip() -> None:
+    report = validate(explained())
+    note = report.file_notes[0]
+    assert note.significance == "behavior"
+    change = note.logic_changes[0]
+    assert change.significance == "behavior"  # the default
+    assert change.anchors == ['raise ValueError("name must not be empty")']
+    assert note.related[0].path == "cli.py"
+    assert report.context_files[0].relevance == "Calls greet()."
+    assert report.directory_notes[0].contribution == "Covers the empty name."
+    assert report.review_guide.items[0].high is True
+    assert report.behavior_changes[0].paths == ["greeter.py", "cli.py"]
+    assert RunReport.model_validate(report.model_dump(mode="json")) == report
+
+
+def test_file_explanation_defaults() -> None:
+    data = make_report(**v2_fields())
+    data["file_notes"][0]["logic_changes"] = [{"title": "New check", "after": "Checks."}]
+    data["review_guide"]["items"] = [{"title": "t", "why": "w", "check": "c", "path": "greeter.py"}]
+    report = validate(data)
+    assert report.file_notes[0].significance is None
+    assert report.file_notes[0].logic_changes[0].before is None
+    assert report.review_guide.items[0].high is False
+    assert report.directory_notes == [] and report.context_files == []
+
+
+def test_context_files_must_be_unchanged_files() -> None:
+    data = explained()
+    data["context_files"].append({"path": "greeter.py", "role": "r", "relevance": "x"})
+    with pytest.raises(ValidationError, match="both file_notes and context_files"):
+        validate(data)
+
+
+def test_duplicate_directory_and_context_paths_rejected() -> None:
+    data = explained()
+    data["directory_notes"].append({"path": "tests", "role": "again"})
+    with pytest.raises(ValidationError, match="duplicate id 'tests' in directory_notes"):
+        validate(data)
+    data = explained()
+    data["context_files"].append(dict(data["context_files"][0]))
+    with pytest.raises(ValidationError, match="duplicate id 'cli.py' in context_files"):
+        validate(data)
+
+
+@pytest.mark.parametrize("path", ["/etc/passwd", "../secrets", "~/x", "C:\\Windows"])
+def test_file_explanation_paths_must_be_repo_relative(path: str) -> None:
+    for place in ("related", "context", "directory", "item", "behavior"):
+        data = explained()
+        if place == "related":
+            data["file_notes"][0]["related"][0]["path"] = path
+        elif place == "context":
+            data["context_files"][0]["path"] = path
+        elif place == "directory":
+            data["directory_notes"][0]["path"] = path
+        elif place == "item":
+            data["review_guide"]["items"][0]["path"] = path
+        else:
+            data["behavior_changes"][0]["paths"] = [path]
+        with pytest.raises(ValidationError):
+            validate(data)
+
+
+def test_file_explanations_are_bounded_and_strict() -> None:
+    def broken(mutate) -> None:
+        data = explained()
+        mutate(data)
+        with pytest.raises(ValidationError):
+            validate(data)
+
+    note = lambda d: d["file_notes"][0]  # noqa: E731
+    change = lambda d: note(d)["logic_changes"][0]  # noqa: E731
+    broken(lambda d: note(d).update(logic_changes=[change(d)] * 9))
+    broken(lambda d: note(d).update(related=[note(d)["related"][0]] * 9))
+    broken(lambda d: note(d).update(significance="critical"))
+    broken(lambda d: change(d).update(significance="huge"))
+    broken(lambda d: change(d).update(anchors=["abc"] * 5))
+    broken(lambda d: change(d).update(anchors=["x" * 161]))
+    broken(lambda d: change(d).update(anchors=["ab"]))
+    broken(lambda d: change(d).update(anchors=["two\nlines"]))
+    broken(lambda d: change(d).update(line=12))
+    broken(lambda d: change(d).update(symbols=["f"] * 7))
+    broken(lambda d: change(d).pop("after"))
+    broken(lambda d: d.update(directory_notes=[{"path": f"d{i}", "role": "r"} for i in range(21)]))
+    broken(
+        lambda d: d.update(
+            context_files=[{"path": f"c{i}.py", "role": "r", "relevance": "x"} for i in range(11)]
+        )
+    )
+    broken(lambda d: d["review_guide"].update(items=[d["review_guide"]["items"][0]] * 9))
+    broken(lambda d: d["review_guide"]["items"][0].update(priority="high"))
+    broken(lambda d: d["review_guide"]["items"][0].pop("check"))

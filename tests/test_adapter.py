@@ -11,7 +11,7 @@ from mcp import Client
 from mcp.server.mcpserver.exceptions import ToolError  # noqa: F401  (documents error type)
 
 from conftest import make_report
-from scriberun.adapter import build_server, detect_repository, resolve_api_url
+from scriberun.adapter import INSTRUCTIONS, build_server, detect_repository, resolve_api_url
 from scriberun.schemas import RepositoryRef
 
 pytestmark = pytest.mark.anyio
@@ -118,6 +118,38 @@ async def test_tool_input_schema_exposes_report_shape() -> None:
     schema = tools[0].input_schema
     assert set(schema["required"]) == {"run_id", "report"}
     assert "task_status" in str(schema)
+    # Version 2 fields are offered to the model, and none of them is required.
+    report_schema = schema["$defs"]["RunReport"]
+    assert {"review_guide", "file_notes", "invariants"} <= set(report_schema["properties"])
+    assert set(report_schema["required"]) == {"run_id", "task_status", "summary"}
+    assert {"group", "relations"} <= set(schema["$defs"]["Node"]["properties"])
+    assert "interactions" in schema["$defs"]["BehaviorChange"]["properties"]
+    assert "role" in schema["$defs"]["SourceRef"]["properties"]
+    # File-level explanations: logic changes linked to the diff by snippets, not line numbers.
+    assert {"directory_notes", "context_files"} <= set(report_schema["properties"])
+    file_note = schema["$defs"]["FileNote"]
+    assert {"significance", "why", "logic_changes", "related", "review"} <= set(
+        file_note["properties"]
+    )
+    assert set(file_note["required"]) == {"path", "role"}
+    logic = schema["$defs"]["LogicChange"]
+    assert set(logic["required"]) == {"title", "after"}
+    assert not {"line", "lines", "line_number", "start_line"} & set(logic["properties"])
+    assert "items" in schema["$defs"]["ReviewGuide"]["properties"]
+
+
+def test_instructions_state_the_reporting_principles() -> None:
+    text = INSTRUCTIONS.lower()
+    for phrase in (
+        "significance, not by lines changed",
+        "frontend versus backend",
+        "authentication",
+        "idempotency",
+        "never leave a significant change out",
+        "one short line",
+        "context_files",
+    ):
+        assert phrase in text, phrase
 
 
 async def test_invalid_report_is_a_tool_error_and_never_posted(

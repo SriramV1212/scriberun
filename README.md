@@ -3,8 +3,8 @@
 Understand what your coding agent built, how it works, and why.
 
 > **Status: early development.** ScribeRun observes Claude Code coding runs through hooks (live
-> activity, files changed, per-run diffs) and stores the agent's own explanation of the task when
-> it reports one. Behavioral diagrams and deep dives are not implemented yet.
+> activity, files changed, per-run diffs), stores the agent's own explanation of the task when it
+> reports one, and presents both in a review workspace. It does not verify the agent's claims.
 
 ## How it works
 
@@ -60,6 +60,66 @@ Claude works. Claude is told each prompt's run id through the hook, so its repor
 same run.
 
 To stop: `docker compose down` (add `-v` to also delete stored reports).
+
+## Reviewing a run
+
+A run has two views, listed in the sidebar: **Overview** (`1`) and **Changes** (`2`). Every view
+and selection has its own link, and the bottom of the sidebar holds the keyboard shortcuts and a
+light/dark theme switch (the choice is remembered in this browser only).
+
+- **Overview:** one reading column. Under a single status line (status, repository, files changed,
+  time) come the agent's summary, what to review first (ranked by consequence, each saying why it
+  matters, what to check and where), numbered next steps, tests, and concerns and limitations.
+  Lines ScribeRun recorded itself are marked *Observed*; the rest is the agent's report. Decisions,
+  the prompt, the activity log, run details and the raw report are collapsed under Details.
+- **Changes:** the file list moves into the sidebar. The files the agent asked to review first
+  lead it, numbered as on the overview, and the view opens on the first of them (`r` moves to
+  the next); the rest are grouped the way the agent grouped them or shown as folders. A file
+  reads top to bottom under a header that stays in view: what to check, what the file is for
+  and why it changed, one line per logic change (opened to show before, now, why and what to
+  watch for), then the diff at full width, side by side (`s` switches to inline). Sections that
+  only add or only remove lines, and new or removed files, are always inline; a removed file's
+  lines stay hidden until asked for. "Show in the diff", or `n`, highlights the lines a change is
+  about, and a numbered marker in the diff leads back to it. Related files say whether they
+  changed in this run, unchanged files the agent read are listed as read but not changed, and a
+  before/after comparison or interaction diagram appears only when the agent reported one that
+  spans files.
+
+Explanations are linked to code only through text that is really in the captured diff: a snippet
+the agent copied from a changed line, or a function name. A snippet that appears in more than one
+place is not highlighted at all, and nothing ever uses a line number from the report.
+
+What ScribeRun recorded through its hooks (diffs, tool calls, test commands and their exit codes)
+is marked **Observed**; everything else is the agent's report, and a file's explanation is
+headed as the agent's. The two are never merged: ScribeRun does not re-run checks or compare the
+report with the code. Only observed results get a success or failure colour; the agent's own
+"completed" or "passed" is shown in plain text, and its labels (such as "cosmetic") never hide
+or dim a file. A run without a report still shows everything that was observed.
+
+### What the agent can report
+
+`record_run` takes a bounded, validated report. Its instructions ask Claude to spend words by
+significance (logic, data, security, contracts, concurrency, caching, failures), not by lines
+changed, and to keep cosmetic changes to a line. Besides the summary, behavior changes, components
+(`nodes`), decisions, checks and limitations, schema version 2 adds optional fields:
+
+| Field | Purpose |
+| --- | --- |
+| `file_notes` | Per changed file: responsibility, why it changed, significance, a functional group |
+| `file_notes[].logic_changes` | Each meaningful logic change: before, now, why, consequences, names and snippets to find it |
+| `file_notes[].related` | Other files it works with, and how |
+| `directory_notes` | What a folder is for and how it contributes |
+| `context_files` | Unchanged files the agent read that explain the change |
+| `review_guide.items` | Review priorities: a descriptive title, why, what to check, where, and a high flag |
+| `review_guide.next_actions` | What is left for the developer to do |
+| `behavior_changes[].paths` | The files a cross-file before/after comparison involves |
+| `behavior_changes[].interactions` | Calls between components, in order, each marked before, after or both |
+| `verification[].evidence` | What the agent saw when it ran a check |
+| `invariants` | Rules the change relies on or must keep true |
+
+All of them are optional, references between them are validated, and older reports keep working:
+their review guide (`start_here`) and components still show, and a comparison that names no file
+appears on the overview. Restart Claude Code after upgrading so the tool offers the new fields.
 
 ## Development
 
@@ -122,7 +182,7 @@ uv run python -m scriberun.monitor.usage ~/.claude/projects/<project>/<session>.
   Claude Code does not fire its stop hook when you press Esc, so an interrupted run is closed by
   your next prompt or when the session ends.
 - **Not verified:** ScribeRun does not run tests or check behavior. Command exit codes show that a
-  command ran. The "Independent verification" panel stays "Not verified".
+  command ran, not that the code is correct.
 
 ### Limitations
 
@@ -139,6 +199,17 @@ uv run python -m scriberun.monitor.usage ~/.claude/projects/<project>/<session>.
 - If the API is down while Claude works, activity entries from that period are lost; the next
   event restores the run and sends the complete list of changed files.
 - Secret masking in commands is best-effort pattern matching.
+- Test commands are recognised from the first line of a shell command only, so a test run that
+  starts on a later line is listed as ordinary activity.
+- Before/after steps are matched by their wording. A step the agent reworded shows as changed even
+  if it means the same, and the steps are a description, not a recorded execution trace.
+- File explanations, relations and interactions are the agent's description of the code. ScribeRun
+  checks only that they are well formed and refer to things the report defines, not that they are
+  true.
+- An explanation is linked to the diff only when its snippet or name matches exactly one place. A
+  snippet the agent paraphrased is not found; the explanation and the diff are both still shown.
+- Diffs keep 3 lines of context, so the side-by-side view shows the changed sections, not whole
+  files. Context files are described, never shown: ScribeRun keeps no copy of unchanged files.
 - Hooks run synchronously and add a small delay (a process start plus a file scan) to each tool
   call. Large repositories take longer at prompt time while the baseline is taken.
 

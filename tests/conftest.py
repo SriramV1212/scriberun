@@ -82,6 +82,45 @@ def make_report(run_id: uuid.UUID | str | None = None, **overrides: Any) -> dict
     return copy.deepcopy(report)
 
 
+def v2_fields() -> dict[str, Any]:
+    """The optional fields added in report schema version 2, valid against ``make_report``."""
+    return {
+        "schema_version": 2,
+        "review_guide": {
+            "start_here": [
+                {
+                    "path": "greeter.py",
+                    "symbol": "greet",
+                    "why": "The new validation branch is the whole change.",
+                    "priority": "high",
+                }
+            ],
+            "next_actions": ["Decide whether whitespace-only names should also be rejected."],
+        },
+        "file_notes": [
+            {
+                "path": "greeter.py",
+                "role": "Builds greeting strings.",
+                "change": "greet() validates its argument.",
+                "group": "Core",
+            },
+            {"path": "tests/test_greeter.py", "role": "Unit tests for greeter.", "group": "Tests"},
+        ],
+        "invariants": ["greet() never returns a greeting without a name."],
+    }
+
+
+def strip_defaults(value: Any) -> Any:
+    """Drop empty optional values (None, [], {}) so a served report can be compared with what
+    was sent: fields the sender left out come back as empty defaults."""
+    if isinstance(value, dict):
+        cleaned = {k: strip_defaults(v) for k, v in value.items()}
+        return {k: v for k, v in cleaned.items() if v not in (None, [], {})}
+    if isinstance(value, list):
+        return [strip_defaults(v) for v in value]
+    return value
+
+
 def make_submission(
     run_id: uuid.UUID | str | None = None,
     repo_path: str = "/work/sample-repo",
