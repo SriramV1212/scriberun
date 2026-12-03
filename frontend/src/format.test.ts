@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatRelative, statusLabel, titleFromSummary } from "./format";
+import { formatRelative, statusLabel, summaryAfterTitle, titleFromSummary } from "./format";
 
 const NOW = new Date("2026-11-11T12:00:00Z").getTime();
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -48,6 +48,22 @@ describe("titleFromSummary", () => {
 
   it("copes with an unbroken long token", () => {
     expect(titleFromSummary("x".repeat(300)).endsWith("…")).toBe(true);
+  });
+});
+
+describe("summaryAfterTitle", () => {
+  it("drops the first sentence, which is already the title", () => {
+    expect(summaryAfterTitle("Added a guard. Empty names now raise.")).toBe("Empty names now raise.");
+  });
+
+  it("leaves nothing when the summary is one sentence", () => {
+    expect(summaryAfterTitle("  Added a guard.  ")).toBe("");
+  });
+
+  it("keeps the whole summary when the title had to be shortened", () => {
+    const long = `${"word ".repeat(40)}end. Second sentence.`;
+    expect(titleFromSummary(long).endsWith("…")).toBe(true);
+    expect(summaryAfterTitle(long)).toBe(long.trim());
   });
 });
 

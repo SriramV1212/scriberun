@@ -34,6 +34,17 @@ export function titleFromSummary(summary: string): string {
   return `${atWord}…`;
 }
 
+/**
+ * The summary without the sentence already used as the page title, so it is not read twice.
+ * A shortened title (ending in "…") did not show the whole sentence, so the summary is kept whole.
+ */
+export function summaryAfterTitle(summary: string): string {
+  const text = summary.trim();
+  const title = titleFromSummary(text);
+  if (title.endsWith("…") || !text.startsWith(title)) return text;
+  return text.slice(title.length).trim();
+}
+
 const STATUS_LABELS: Record<string, string> = {
   completed: "Completed",
   incomplete: "Incomplete",
