@@ -30,10 +30,27 @@ REQUEST_TIMEOUT_SECONDS = 10.0
 
 INSTRUCTIONS = (
     "ScribeRun records a structured explanation of the coding task you just performed so the "
-    "developer can review it locally. Call record_run once, after the task is finished, with "
-    "the run id given in the ScribeRun instruction. Report only what you observed: use 'unknown' "
-    "or an uncertainty note instead of inventing earlier behavior, alternatives, test results "
-    "or line numbers."
+    "developer can review it next to the real diff. Call record_run once, after the task is "
+    "finished, with the run id given in the ScribeRun instruction.\n"
+    "Report only what you observed: say 'unknown' or add an uncertainty instead of inventing "
+    "earlier behavior, alternatives, test results, execution paths or line numbers.\n"
+    "Spend words by significance, not by lines changed or by frontend versus backend. Explain in "
+    "depth what changes system behavior: business logic and correctness; database operations, "
+    "transactions and schema; authentication and authorization; API contracts and requests; "
+    "concurrency, async work, retries and idempotency; caching, state and data consistency; "
+    "error handling and failure cases; architecture and dependencies. Styling, layout, "
+    "formatting, renames and docs get one short line. Leave fields empty rather than filling "
+    "them with generic text such as 'updated error handling'.\n"
+    "For each changed file (file_notes): its responsibility, why it changed, and each "
+    "meaningful logic change (logic_changes) with how it worked before, how it works now, why, "
+    "and its consequences. Group related edits; never leave a significant change out. Add "
+    "anchors copied exactly from changed lines so the viewer can find the code. Name related "
+    "files and how they work together. Unchanged files you already read and that explain the "
+    "change go in context_files. Folders that need explaining go in directory_notes.\n"
+    "review_guide.items: only changes whose consequences deserve a closer look, with a "
+    "descriptive title, why it matters, what to check and where; set high only when justified. "
+    "Use behavior_changes for a before/after comparison that spans files; add nodes and "
+    "interactions only when a diagram of calls between components helps."
 )
 
 

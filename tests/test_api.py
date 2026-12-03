@@ -8,9 +8,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import make_submission
+from conftest import FIXTURES, make_submission, strip_defaults, v2_fields
 from scriberun.api.app import create_app
 from scriberun.api.config import Settings
+from test_schemas import explained
 
 
 @pytest.fixture
@@ -53,8 +54,98 @@ def test_run_detail_returns_stored_report(client: TestClient) -> None:
     client.post("/api/reports", json=submission)
 
     detail = client.get(f"/api/runs/{run_id}").json()
-    assert detail["report"] == submission["report"]
+    sent = submission["report"]
+    # Everything that was sent comes back; version 2 fields that were not sent are empty.
+    assert strip_defaults(detail["report"]) == strip_defaults(sent)
+    assert detail["report"]["review_guide"] == {"items": [], "start_here": [], "next_actions": []}
+    assert detail["report"]["file_notes"] == []
+    assert detail["report"]["invariants"] == []
     assert detail["repository"]["path"] == "/work/sample-repo"
+
+
+def test_version_2_report_round_trips_through_the_api(client: TestClient) -> None:
+    run_id = uuid.uuid4()
+    submission = make_submission(run_id, **v2_fields())
+    submission["report"]["behavior_changes"][0]["node_ids"] = ["node-2"]
+    submission["report"]["verification"][0]["evidence"] = "3 passed"
+    assert client.post("/api/reports", json=submission).status_code == 200
+
+    report = client.get(f"/api/runs/{run_id}").json()["report"]
+    assert report["schema_version"] == 2
+    assert report["review_guide"]["start_here"][0] == {
+        "path": "greeter.py",
+        "symbol": "greet",
+        "why": "The new validation branch is the whole change.",
+        "priority": "high",
+    }
+    assert [n["group"] for n in report["file_notes"]] == ["Core", "Tests"]
+    assert report["invariants"] == ["greet() never returns a greeting without a name."]
+    assert report["behavior_changes"][0]["node_ids"] == ["node-2"]
+    assert report["verification"][0]["evidence"] == "3 passed"
+
+
+def test_report_stored_before_version_2_is_still_served(client: TestClient, clean_db: str) -> None:
+    """A payload written by an older ScribeRun (no version 2 keys) must stay readable."""
+    import psycopg
+    from psycopg.types.json import Jsonb
+
+    stored = json.loads((FIXTURES / "report_v1_stored.json").read_text())
+    with psycopg.connect(clean_db, autocommit=True) as conn:
+        repo_id = conn.execute(
+            "INSERT INTO repositories (path, display_name) VALUES ('/work/old', 'old') RETURNING id"
+        ).fetchone()[0]
+        conn.execute(
+            "INSERT INTO runs (id, repository_id, state) VALUES (%s, %s, 'unobserved')",
+            (stored["run_id"], repo_id),
+        )
+        conn.execute(
+            "INSERT INTO reports (run_id, schema_version, payload) VALUES (%s, 1, %s)",
+            (stored["run_id"], Jsonb(stored)),
+        )
+
+    response = client.get(f"/api/runs/{stored['run_id']}")
+    assert response.status_code == 200
+    report = response.json()["report"]
+    assert report["schema_version"] == 1
+    assert strip_defaults(report) == strip_defaults(stored)
+    assert report["nodes"][0]["relations"] == []
+    assert report["behavior_changes"][0]["interactions"] == []
+    assert report["file_notes"] == []
+    assert report["review_guide"] == {"items": [], "start_here": [], "next_actions": []}
+    assert report["directory_notes"] == [] and report["context_files"] == []
+    assert client.get("/api/runs").json()[0]["summary"] == stored["summary"]
+
+
+def test_version_2_cross_reference_errors_are_422(client: TestClient) -> None:
+    submission = make_submission()
+    submission["report"]["behavior_changes"][0]["node_ids"] = ["ghost"]
+    assert client.post("/api/reports", json=submission).status_code == 422
+    assert client.get("/api/runs").json() == []
+
+
+def test_relations_and_interactions_round_trip_and_are_checked(client: TestClient) -> None:
+    run_id = uuid.uuid4()
+    submission = make_submission(run_id)
+    report = submission["report"]
+    report["nodes"][0]["group"] = "Greeting"
+    report["nodes"][0]["relations"] = [{"target": "node-2", "label": "exports"}]
+    report["nodes"][1]["source_refs"][0]["role"] = "Holds the validation branch."
+    report["behavior_changes"][0]["interactions"] = [
+        {"source": "node-1", "target": "node-2", "action": "calls greet(name)", "phase": "both"}
+    ]
+    assert client.post("/api/reports", json=submission).status_code == 200
+
+    served = client.get(f"/api/runs/{run_id}").json()["report"]
+    assert served["nodes"][0]["group"] == "Greeting"
+    assert served["nodes"][0]["relations"] == [{"target": "node-2", "label": "exports"}]
+    assert served["nodes"][1]["source_refs"][0]["role"] == "Holds the validation branch."
+    assert served["behavior_changes"][0]["interactions"] == [
+        {"source": "node-1", "target": "node-2", "action": "calls greet(name)", "phase": "both"}
+    ]
+
+    report["run_id"] = str(uuid.uuid4())
+    report["behavior_changes"][0]["interactions"][0]["target"] = "ghost"
+    assert client.post("/api/reports", json=submission).status_code == 422
 
 
 def test_ingest_is_idempotent_and_latest_report_wins(client: TestClient) -> None:
@@ -162,3 +253,20 @@ def test_spa_is_served_and_api_404s_stay_json(clean_db: str, tmp_path: Path) -> 
         # Path traversal must never leak files outside the static root.
         for attempt in ("../outside.txt", "%2e%2e/outside.txt", "assets/../../outside.txt"):
             assert "top secret" not in c.get(f"/{attempt}").text
+
+
+def test_file_explanations_round_trip_through_the_api(client: TestClient) -> None:
+    report = explained()
+    report["file_notes"][0]["logic_changes"][0]["significance"] = "behavior"  # served default
+    run_id = report["run_id"]
+    body = {"repository": {"path": "/work/sample-repo", "name": "sample-repo"}, "report": report}
+    assert client.post("/api/reports", json=body).status_code == 200
+    served = client.get(f"/api/runs/{run_id}").json()["report"]
+    assert strip_defaults(served) == strip_defaults(report)
+    assert served["file_notes"][0]["logic_changes"][0]["anchors"] == [
+        'raise ValueError("name must not be empty")'
+    ]
+
+    report["context_files"].append({"path": "greeter.py", "role": "r", "relevance": "x"})
+    response = client.post("/api/reports", json=body)
+    assert response.status_code == 422
