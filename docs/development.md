@@ -46,7 +46,8 @@ docker compose up -d            # restart the API with the setting
 
 At the end of each kept run, the hook then reads only what Claude Code added to its local
 transcript during that prompt and sends **numbers only**: input, output, cache-creation and
-cache-read tokens, model turns, and the size of the `record_run` call. No conversation content is
+cache-read tokens, model turns, the size of the `record_run` call, and the size of the answers
+`get_run_changes` returned. No conversation content is
 stored or logged, no extra model calls are made and no costs are calculated. Each run page then
 shows a "Token usage (development only)" section.
 
@@ -55,6 +56,8 @@ How to read the numbers:
 - Token totals are exact counts from the transcript, with repeated usage records counted once.
 - The `record_run` figure is an **estimate** based on the size of the call. The full output of the
   message that made the call is shown next to it as an upper bound.
+- The `get_run_changes` figure is an **estimate** of the input tokens its answers added. Each answer
+  stays in the context, so later turns re-read it from the prompt cache.
 - A measurement marked "Partial" says why, for example because subagents were used. Usage by
   subagents and other models is not in the main transcript.
 - If collection fails, the run is still monitored and shows "Not recorded".

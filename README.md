@@ -40,7 +40,8 @@ Claude Code ──hooks───────> ScribeRun hook ─────┐ 
 1. When you send a prompt, a hook notes the state of your repository. As Claude works, hooks
    record each action and every file that differs from that starting point.
 2. At the end of the task, Claude can call the `record_run` tool with a structured explanation.
-   ScribeRun stores it as the agent's claim and does not check it.
+   ScribeRun stores it as the agent's claim and does not check it. If Claude needs to, it can
+   first read the recorded changes with the read-only `get_run_changes` tool.
 3. The dashboard shows both for each prompt.
 
 Only the hook reads your repository. The API and the database run in Docker and never access your
