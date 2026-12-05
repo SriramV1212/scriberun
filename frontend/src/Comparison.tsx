@@ -99,7 +99,7 @@ function InteractionDiagram({ run, change, index }: { run: RunDetail; change: Be
               <a
                 key={node.id}
                 className={`seq__lane${pointed === node.id ? " seq__lane--pointed" : ""}`}
-                href={runHref(run.run_id, "changes", { file: pathsOfNode(node)[0] })}
+                href={runHref(run.run_id, "files", { file: pathsOfNode(node)[0] })}
                 title={node.responsibility}
                 onClick={onLink}
                 onMouseEnter={() => setPointed(node.id)}

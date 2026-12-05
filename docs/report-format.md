@@ -21,7 +21,7 @@ references between fields are checked.
 | --- | --- |
 | `summary` | What was implemented or attempted |
 | `task_status` | `completed`, `incomplete`, `failed` or `unknown` |
-| `file_notes` | For each changed file: what it is for, why it changed, how significant the change is, and a group shared by related files |
+| `file_notes` | One for every changed file: what it does and contains, what changed and why, how significant the change is, and a group shared by related files. Minor files get a short note rather than none. The Overview shows how many observed files have a note |
 | `file_notes[].logic_changes` | Each meaningful logic change: how it worked before, how it works now, why, what to watch for, and names or code snippets to find it in the diff |
 | `file_notes[].related` | Other files it works with, and how |
 | `directory_notes` | What a folder is for and how it contributes |
@@ -68,9 +68,10 @@ the last file-changing tool call.
 ## How explanations are linked to code
 
 An explanation is linked to diff lines only through text that is really in the captured diff:
-first a snippet the agent copied from a changed line, then a function or class name. If the text
-appears in more than one place, nothing is highlighted. Line numbers from the report are never
-used.
+first a snippet the agent copied, then a function or class name. Changed lines are searched first;
+only if nothing matches there are the unchanged lines shown around them searched, since a diff can
+keep a line the agent moved as unchanged. If the text appears in more than one place, nothing is
+highlighted. Line numbers from the report are never used.
 
 ## Compatibility
 

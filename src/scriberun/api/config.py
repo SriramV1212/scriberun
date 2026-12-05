@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 DEFAULT_DATABASE_URL = "postgresql://scriberun:scriberun@127.0.0.1:5433/scriberun"
-DEFAULT_MAX_BODY_BYTES = 256 * 1024
+# A report holds a note for every changed file (up to 300), so it can exceed a few hundred KB.
+DEFAULT_MAX_BODY_BYTES = 1024 * 1024
 # Hook snapshots carry diffs, so /api/monitor/* accepts larger (still bounded) bodies.
 DEFAULT_MAX_MONITOR_BODY_BYTES = 4 * 1024 * 1024
 # Only loopback names are accepted in the Host header (mitigates DNS-rebinding against localhost).

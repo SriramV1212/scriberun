@@ -2,7 +2,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
-import { buildTree, flattenTree } from "./Changes";
+import { buildTree, flattenTree } from "./Files";
 import {
   asDetail,
   changeOf,
@@ -112,7 +112,7 @@ function standardRoutes(detail: RunDetail = detailOf(), extra: Record<string, Ro
 }
 
 /** "behavior" and "verification" are the former views, kept to test that old links still work. */
-type ViewName = "overview" | "changes" | "behavior" | "verification";
+type ViewName = "overview" | "files" | "behavior" | "verification";
 
 /** Open a run directly on a view (every view has its own link). */
 async function openRun(routes: Record<string, RouteValue> = standardRoutes(), view: ViewName = "overview", query = "") {
@@ -188,10 +188,10 @@ describe("workspace shell", () => {
     const meta = screen.getByLabelText("Run status");
     expect(within(meta).getByText("Running")).toHaveAttribute("title", "Claude Code is working. This page updates live.");
     expect(meta).not.toHaveTextContent("Analysis unavailable");
-    expect(within(meta).getByRole("link", { name: "3 files changed" })).toHaveAttribute("href", `#/runs/${RUN_ID}/changes`);
+    expect(within(meta).getByRole("link", { name: "3 files changed" })).toHaveAttribute("href", `#/runs/${RUN_ID}/files`);
     expect(meta).toHaveTextContent("+7 −9");
     expect(screen.getByText(/has not reported yet/)).toBeInTheDocument();
-    expect(screen.getByText(/The observed changes and diffs are under Changes/)).toBeInTheDocument();
+    expect(screen.getByText(/The observed changes and diffs are under Files/)).toBeInTheDocument();
   });
 
   it("does not spend a word on a normal stop, but names an abnormal one", async () => {
@@ -206,15 +206,15 @@ describe("workspace shell", () => {
 
   it("shows the changed-file count in the sidebar and says when observed tests failed", async () => {
     await openRun(standardRoutes(reported()));
-    expect(tab("Changes")).toHaveTextContent("Changes3");
+    expect(tab("Files")).toHaveTextContent("Files3");
     await waitFor(() =>
       expect(within(screen.getByLabelText("Run status")).getByText("1 observed test run failed")).toBeInTheDocument(),
     );
   });
 
   it("opens the view named in the link, so views can be bookmarked", async () => {
-    await openRun(standardRoutes(), "changes");
-    expect(tab("Changes")).toHaveAttribute("aria-current", "page");
+    await openRun(standardRoutes(), "files");
+    expect(tab("Files")).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("navigation", { name: "Changed files" })).toBeInTheDocument();
   });
 
@@ -227,19 +227,19 @@ describe("workspace shell", () => {
   it("switches views from the keyboard and from the sidebar", async () => {
     await openRun();
     await userEvent.keyboard("2");
-    await waitFor(() => expect(window.location.hash).toBe(`#/runs/${RUN_ID}/changes`));
+    await waitFor(() => expect(window.location.hash).toBe(`#/runs/${RUN_ID}/files`));
     expect(await screen.findByRole("navigation", { name: "Changed files" })).toBeInTheDocument();
     await userEvent.keyboard("3"); // no third view any more
-    expect(window.location.hash).toBe(`#/runs/${RUN_ID}/changes`);
+    expect(window.location.hash).toBe(`#/runs/${RUN_ID}/files`);
     await userEvent.click(tab("Overview"));
     await waitFor(() => expect(window.location.hash).toBe(`#/runs/${RUN_ID}`));
     expect(screen.getByRole("region", { name: "Tests" })).toBeInTheDocument();
   });
 
   it("does not treat typing in the filter as shortcuts", async () => {
-    await openRun(standardRoutes(), "changes");
+    await openRun(standardRoutes(), "files");
     await userEvent.type(screen.getByRole("searchbox", { name: "Filter files" }), "12jks");
-    expect(tab("Changes")).toHaveAttribute("aria-current", "page");
+    expect(tab("Files")).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("searchbox", { name: "Filter files" })).toHaveValue("12jks");
   });
 
@@ -248,7 +248,7 @@ describe("workspace shell", () => {
     expect(screen.queryByRole("dialog", { name: "Keyboard shortcuts" })).toBeNull();
     await userEvent.keyboard("?");
     const dialog = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
-    expect(dialog).toHaveTextContent("Overview, Changes");
+    expect(dialog).toHaveTextContent("Overview, Files");
     expect(dialog).toHaveTextContent("Show the next explained change in the diff");
     expect(dialog).toHaveTextContent("Side-by-side or inline diff");
     await userEvent.keyboard("{Escape}");
@@ -257,6 +257,16 @@ describe("workspace shell", () => {
 });
 
 describe("overview of an observed run", () => {
+  it("says quietly how many observed files the report explains, counted by path", async () => {
+    // Three files were observed; the report explains one of them and one file that never changed.
+    const run = reported({ file_notes: [noteOf("greeter.py"), noteOf("docs/never-changed.md")] });
+    await openRun(standardRoutes(run));
+    const lead = screen.getByRole("region", { name: "Summary" });
+    expect(await within(lead).findByText("1 of 3 files explained.")).toBeInTheDocument();
+    // Coverage is a fact, not a warning: no alert, nothing to act on.
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("keeps run details collapsed and never presents a stopped run as verified", async () => {
     await openRun(standardRoutes(detailOf({ state: "stopped", stopped_at: "2026-11-12T10:01:05Z" })));
     expect(screen.queryByText("Verified")).toBeNull();
@@ -337,7 +347,7 @@ describe("overview of an observed run", () => {
     ]);
 
     await userEvent.click(within(items[0]).getByRole("link", { name: /greeter\.py/ }));
-    await waitFor(() => expect(window.location.hash).toBe(`#/runs/${RUN_ID}/changes?file=greeter.py`));
+    await waitFor(() => expect(window.location.hash).toBe(`#/runs/${RUN_ID}/files?file=greeter.py`));
     expect(await screen.findByRole("article", { name: "File greeter.py" })).toBeInTheDocument();
   });
 
@@ -543,13 +553,13 @@ describe("tests and concerns on the overview", () => {
 });
 
 // -------------------------------------------------------------------------------------------------
-// Changes: explanations beside the diff
+// Files: explanations above the diff
 // -------------------------------------------------------------------------------------------------
 
 /** Rows of the diff that are highlighted for the chosen explanation. */
 const focused = (diff: HTMLElement) => [...diff.querySelectorAll(".line--focus")].map((row) => row.textContent);
 
-describe("changes view with the agent's explanations", () => {
+describe("files view with the agent's explanations", () => {
   const run = reported({
     schema_version: 2,
     directory_notes: [{ path: "tests", role: "Unit tests.", contribution: "Covers empty names." }],
@@ -599,7 +609,8 @@ describe("changes view with the agent's explanations", () => {
 
   const explanation = () => screen.getByRole("region", { name: "Agent's explanation of this file" });
   const logicList = () => screen.getByRole("list", { name: "Logic changes" });
-  const item = (title: string) => within(logicList()).getByRole("button", { name: new RegExp(title) }).closest("li")!;
+  const toggleOf = (title: string) => within(logicList()).getByRole("button", { name: new RegExp(`^${title}`) });
+  const item = (title: string) => toggleOf(title).closest("li")!;
   const activeTitles = () => [...logicList().querySelectorAll(".logic__item--active .logic__title")].map((e) => e.textContent);
   /** The diff, once every linked explanation has its marker in it. */
   async function linkedDiff(markers = 2) {
@@ -608,33 +619,32 @@ describe("changes view with the agent's explanations", () => {
     return diff;
   }
 
-  it("lists the files to review first, numbered as on the overview, then the agent's groups", async () => {
-    await openRun(standardRoutes(run), "changes");
+  it("lists every file as a folder tree, with the agent's groups on request", async () => {
+    await openRun(standardRoutes(run), "files");
     const explorer = screen.getByRole("navigation", { name: "Changed files" });
-    const groups = within(explorer).getAllByRole("region");
-    expect(groups.map((g) => g.getAttribute("aria-label"))).toEqual(["Review first", "Tests", "Core", "Docs", "Read but not changed"]);
-    // The file with a review item leads, carries its number and is not listed twice.
-    const first = within(groups[0]).getByRole("button", { name: /greeter\.py/ });
-    expect(first).toHaveTextContent(/^1/);
-    expect(first).toHaveTextContent("(high review priority)");
-    expect(within(groups[2]).queryByRole("button", { name: /greeter\.py/ })).toBeNull();
-    // The view opens on it.
-    expect(first).toHaveAttribute("aria-current", "true");
+    const regions = () => within(explorer).getAllByRole("region").map((g) => g.getAttribute("aria-label"));
+    // What to review first belongs to the overview; the sidebar is the observed file tree.
+    expect(regions()).toEqual(["All files", "Read but not changed"]);
+    // The view still opens on the first file to review.
+    const all = within(explorer).getByRole("region", { name: "All files" });
+    expect(within(all).getByTitle("greeter.py")).toHaveAttribute("aria-current", "true");
     expect(screen.getByRole("article", { name: "File greeter.py" })).toBeInTheDocument();
+    // The folder tree, as observed, with the agent's note on a folder.
+    expect(within(all).getByRole("button", { name: /^tests\// })).toHaveTextContent("tests/Unit tests.");
     // A file the agent explains but ScribeRun saw no change to is listed, and says so.
-    expect(within(groups[3]).getByRole("button", { name: /usage\.md/ })).toHaveAccessibleName(/^No change observed/);
+    expect(within(all).getByRole("button", { name: /usage\.md/ })).toHaveAccessibleName(/^No change observed/);
     // The agent calling a file cosmetic does not quieten it: that is the agent's judgement.
-    expect(within(groups[2]).getByRole("button", { name: /legacy\.py/ }).className).toBe("tree__file");
+    expect(within(all).getByRole("button", { name: /legacy\.py/ }).className).toBe("tree__file");
 
+    await userEvent.click(within(explorer).getByRole("button", { name: "Group by function" }));
+    expect(regions()).toEqual(["Core", "Tests", "Docs", "Read but not changed"]);
+    expect(within(within(explorer).getByRole("region", { name: "Core" })).getByTitle("greeter.py")).toBeInTheDocument();
     await userEvent.click(within(explorer).getByRole("button", { name: "Show as folders" }));
     expect(within(explorer).queryByRole("region", { name: "Core" })).toBeNull();
-    expect(within(explorer).getByRole("button", { name: /^tests\// })).toHaveTextContent("tests/Unit tests.");
-    await userEvent.click(within(explorer).getByRole("button", { name: "Show by group" }));
-    expect(within(explorer).getByRole("region", { name: "Core" })).toBeInTheDocument();
   });
 
   it("puts the file list in the sidebar, under the run's views", async () => {
-    await openRun(standardRoutes(run), "changes");
+    await openRun(standardRoutes(run), "files");
     const explorer = screen.getByRole("navigation", { name: "Changed files" });
     expect(explorer.closest(".sidebar")).not.toBeNull();
     expect(explorer.closest("main")).toBeNull();
@@ -645,7 +655,7 @@ describe("changes view with the agent's explanations", () => {
     later.report!.review_guide.items = [
       { title: "The test covers empty names", why: "", check: "It fails without the change.", path: "tests/test_greeter.py", symbol: null, high: false },
     ];
-    await openRun(standardRoutes(later), "changes");
+    await openRun(standardRoutes(later), "files");
     expect(screen.getByRole("article", { name: "File tests/test_greeter.py" })).toBeInTheDocument();
   });
 
@@ -659,55 +669,123 @@ describe("changes view with the agent's explanations", () => {
       symbol: null,
       high: false,
     });
-    await openRun(standardRoutes(two), "changes");
-    const review = within(screen.getByRole("navigation", { name: "Changed files" })).getByRole("region", { name: "Review first" });
-    expect(within(review).getAllByRole("button").map((b) => b.title)).toEqual(["greeter.py", "tests/test_greeter.py"]);
+    await openRun(standardRoutes(two), "files");
+    expect(screen.getByRole("article", { name: "File greeter.py" })).toBeInTheDocument();
     await userEvent.keyboard("r");
     expect(await screen.findByRole("article", { name: "File tests/test_greeter.py" })).toBeInTheDocument();
     await userEvent.keyboard("r");
     expect(await screen.findByRole("article", { name: "File greeter.py" })).toBeInTheDocument();
   });
 
-  it("explains a file above its diff: what to check first, then what it does and why", async () => {
-    await openRun(standardRoutes(run), "changes", "?file=greeter.py");
+  it("explains every file in the same order, the essentials visible without a click", async () => {
+    const withChange = structuredClone(run);
+    withChange.report!.file_notes[0].change = "greet() rejects empty names.";
+    await openRun(standardRoutes(withChange), "files", "?file=greeter.py");
     const pane = screen.getByRole("article", { name: "File greeter.py" });
-    // The header holds only what ScribeRun observed.
-    expect(pane.querySelector(".file__meta")).toHaveTextContent("Modified+2 −1");
+    // The header: the name, then the full path and what ScribeRun observed.
+    expect(within(pane).getByRole("heading", { level: 2, name: "greeter.py" })).toBeInTheDocument();
+    expect(pane.querySelector(".file__meta")).toHaveTextContent("greeter.pyModified+2 −1");
     const region = explanation();
-    expect(within(region).getByRole("heading", { name: /^The agent's explanation\s*· Behavior change$/ })).toBeInTheDocument();
-    const checks = within(region).getByRole("list", { name: "What to check" });
-    expect(checks).toHaveTextContent(/^1Callers now get an exceptionHighCheck: Callers handle ValueError\./);
-    expect(checks).toHaveTextContent("Check: Check every caller handles ValueError.");
-    expect(region).toHaveTextContent("Builds greeting strings.");
-    expect(region).toHaveTextContent(/Why it changed\s*Empty names produced a broken greeting\./);
+    // No extra labels: the sections speak for themselves (the region still says whose explanation it is).
+    expect(within(region).queryByText("Agent")).toBeNull();
+    expect(within(region).queryByRole("heading", { name: "Explanation" })).toBeNull();
+    // Full-width sections under their headings, always in this order. Concerns are not repeated here.
+    const headings = within(region).getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+    expect(headings).toEqual(["Responsibility", "What changed", "Why", "Logic changes", "Related files"]);
+    expect(region).not.toHaveTextContent("Watch for");
+    expect(region).not.toHaveTextContent("Callers now get an exception");
+    const part = (name: string) => within(region).getByRole("region", { name });
+    expect(part("Responsibility")).toHaveTextContent("Builds greeting strings.");
+    expect(part("What changed")).toHaveTextContent("greet() rejects empty names.");
+    expect(part("Why")).toHaveTextContent("Empty names produced a broken greeting.");
 
-    // Each logic change is one line until opened.
-    const row = within(logicList()).getByRole("button", { name: /Empty names are rejected/ });
-    expect(row).toHaveAttribute("aria-expanded", "false");
-    expect(within(item("Empty names are rejected")).getByText("Any string was formatted into the greeting.")).not.toBeVisible();
-    await userEvent.click(row);
+    // A change to behavior is open on arrival: before and after side by side.
     const first = item("Empty names are rejected");
+    expect(toggleOf("Empty names are rejected")).toHaveAttribute("aria-expanded", "true");
     expect(within(first).getByText("Any string was formatted into the greeting.")).toBeVisible();
-    expect(first).toHaveTextContent("BeforeAny string was formatted into the greeting.");
-    expect(first).toHaveTextContent("NowAn empty name raises ValueError before formatting.");
-    expect(first).toHaveTextContent("WhyCallers could not tell bad input from a greeting.");
-    expect(first).toHaveTextContent("Watch forCallers that passed '' now get an exception.");
-    // Supporting changes say so on their line.
-    expect(within(logicList()).getByRole("button", { name: /A trailing line is added/ })).toHaveTextContent("Supporting");
+    expect(first.querySelector(".logic__compare")).toHaveTextContent(
+      "BeforeAny string was formatted into the greeting.AfterAn empty name raises ValueError before formatting.",
+    );
+    expect(first).toHaveTextContent("Why: Callers could not tell bad input from a greeting.");
+    // The header holds the title and its one action; no line number or function name.
+    const head = first.querySelector(".logic__head")!;
+    expect(head.querySelector("code")).toBeNull();
+    expect(head).not.toHaveTextContent(/Line \d/);
+    // A supporting change says so and stays one line until opened, with its chevron.
+    const supporting = toggleOf("A trailing line is added");
+    expect(supporting).toHaveTextContent("Supporting");
+    expect(supporting).toHaveAttribute("aria-expanded", "false");
+    expect(supporting.querySelector(".chevron")).not.toBeNull();
+    await userEvent.click(supporting);
+    expect(supporting).toHaveAttribute("aria-expanded", "true");
 
+    // The diff under its own heading, without a source label.
     const observed = within(pane).getByRole("region", { name: "Observed diff" });
-    expect(within(observed).getByText("Observed")).toBeInTheDocument();
+    expect(within(observed).getByRole("heading", { name: "Code diff" })).toBeInTheDocument();
+    expect(within(observed).queryByText("Observed")).toBeNull();
     expect(await within(observed).findByRole("group", { name: "Diff of greeter.py" })).toBeInTheDocument();
   });
 
+  it("collapses and expands every logic change from the heading, its label following the state", async () => {
+    await openRun(standardRoutes(run), "files", "?file=greeter.py");
+    const changes = within(explanation()).getByRole("region", { name: "Logic changes" });
+    const toggles = () => within(logicList()).getAllByRole("button", { name: /^(?!Show in diff)/ });
+    const states = () => toggles().map((b) => b.getAttribute("aria-expanded"));
+    // Behavior changes open on arrival, so the control offers to collapse.
+    expect(states()).toEqual(["true", "false", "true"]);
+    const control = within(changes).getByRole("button", { name: "Collapse all" });
+    await userEvent.click(control);
+    expect(states()).toEqual(["false", "false", "false"]);
+    expect(control).toHaveTextContent("Expand all");
+    await userEvent.click(control);
+    expect(states()).toEqual(["true", "true", "true"]);
+    expect(control).toHaveTextContent("Collapse all");
+    // Opening one change after collapsing all makes the control offer to collapse again.
+    await userEvent.click(control);
+    await userEvent.click(toggleOf("A trailing line is added"));
+    expect(control).toHaveTextContent("Collapse all");
+  });
+
+  it("lists several changes as bullets and shows backticked names as code", async () => {
+    const listed = structuredClone(run);
+    listed.report!.file_notes[0].change = "Rejects empty names in `greet()`; adds a test; updates the docs.";
+    await openRun(standardRoutes(listed), "files", "?file=greeter.py");
+    const changed = within(explanation()).getByRole("region", { name: "What changed" });
+    const bullets = within(changed).getAllByRole("listitem").map((li) => li.textContent);
+    expect(bullets).toEqual(["Rejects empty names in greet()", "Adds a test", "Updates the docs"]);
+    const code = within(changed).getByText("greet()");
+    expect(code.tagName).toBe("CODE");
+    // One statement stays a sentence.
+    expect(within(within(explanation()).getByRole("region", { name: "Why" })).queryByRole("list")).toBeNull();
+  });
+
+  it("labels a new file's change as what it does, and a removed file's role in the past", async () => {
+    const added = structuredClone(run);
+    added.report!.file_notes[1].logic_changes = [logicOf("Covers empty names", { before: "n/a", after: "Asserts greet('') raises." })];
+    await openRun(standardRoutes(added), "files", "?file=tests%2Ftest_greeter.py");
+    expect(item("Covers empty names")).toHaveTextContent("Asserts greet('') raises.");
+    expect(item("Covers empty names")).not.toHaveTextContent("Before");
+    await userEvent.click(screen.getByRole("button", { name: /legacy\.py/ }));
+    await screen.findByRole("article", { name: "File old/legacy.py" });
+    expect(within(explanation()).getByRole("region", { name: "Was responsible for" })).toHaveTextContent("Old formatter.");
+  });
+
   it("highlights exactly the lines an explanation's snippet matches, and only when asked", async () => {
-    await openRun(standardRoutes(run), "changes", "?file=greeter.py");
+    await openRun(standardRoutes(run), "files", "?file=greeter.py");
     const diff = await linkedDiff();
     expect(focused(diff)).toEqual([]);
 
-    await userEvent.click(within(logicList()).getByRole("button", { name: /Empty names are rejected/ }));
-    expect(focused(diff)).toEqual([]); // opening the explanation alone moves nothing
-    await userEvent.click(within(item("Empty names are rejected")).getByRole("button", { name: "Show in the diff" }));
+    // Closing and opening an explanation moves nothing.
+    const toggle = toggleOf("Empty names are rejected");
+    await userEvent.click(toggle);
+    await userEvent.click(toggle);
+    expect(focused(diff)).toEqual([]);
+    // "Show in diff" is the one action; the line it starts at is in its accessible name only.
+    const first = item("Empty names are rejected");
+    const show = within(first).getByRole("button", { name: /^Show in diff: Empty names are rejected, line \d+$/ });
+    expect(show).toHaveTextContent("Show in diff");
+    await userEvent.click(show);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(activeTitles()).toEqual(["Empty names are rejected"]);
     expect(focused(diff)).toHaveLength(1);
     expect(focused(diff)[0]).toContain("raise ValueError");
@@ -716,13 +794,13 @@ describe("changes view with the agent's explanations", () => {
     // The gutter marker of the second explanation leads back to it, opened.
     await userEvent.click(within(diff).getByRole("button", { name: "Show explanation 2" }));
     expect(activeTitles()).toEqual(["A trailing line is added"]);
-    expect(within(logicList()).getByRole("button", { name: /A trailing line is added/ })).toHaveAttribute("aria-expanded", "true");
+    expect(toggleOf("A trailing line is added")).toHaveAttribute("aria-expanded", "true");
     expect(focused(diff)).toHaveLength(1);
     expect(focused(diff)[0]).toContain("more");
   });
 
   it("moves through the linked explanations with n, skipping the ones it cannot place", async () => {
-    await openRun(standardRoutes(run), "changes", "?file=greeter.py");
+    await openRun(standardRoutes(run), "files", "?file=greeter.py");
     await linkedDiff();
     await userEvent.keyboard("n");
     expect(activeTitles()).toEqual(["Empty names are rejected"]);
@@ -733,12 +811,11 @@ describe("changes view with the agent's explanations", () => {
   });
 
   it("keeps an explanation it cannot find in the diff, says so and highlights nothing", async () => {
-    await openRun(standardRoutes(run), "changes", "?file=greeter.py");
+    await openRun(standardRoutes(run), "files", "?file=greeter.py");
     const diff = await linkedDiff();
-    await userEvent.click(within(logicList()).getByRole("button", { name: /Something the diff does not contain/ }));
     const missing = item("Something the diff does not contain");
-    expect(within(missing).getByText("Not found in the diff.")).toBeVisible();
-    expect(within(missing).queryByRole("button", { name: "Show in the diff" })).toBeNull();
+    expect(within(missing).getByText("Not found in the diff")).toBeVisible();
+    expect(within(missing).queryByRole("button", { name: /Show in diff/ })).toBeNull();
     expect(diff.textContent).toContain("raise ValueError"); // the diff itself is still there
   });
 
@@ -747,19 +824,18 @@ describe("changes view with the agent's explanations", () => {
       "--- a/greeter.py\n+++ b/greeter.py\n@@ -1,1 +1,2 @@ def a():\n def a():\n+    retry(send)\n@@ -20,1 +21,2 @@ def b():\n def b():\n+    retry(send)\n";
     const ambiguous = structuredClone(run);
     ambiguous.report!.file_notes[0].logic_changes = [logicOf("Retries are added", { anchors: ["retry(send)"] })];
-    await openRun(standardRoutes(ambiguous, { [diffUrl("greeter.py")]: diffOf("greeter.py", twice) }), "changes", "?file=greeter.py");
+    await openRun(standardRoutes(ambiguous, { [diffUrl("greeter.py")]: diffOf("greeter.py", twice) }), "files", "?file=greeter.py");
     const diff = await screen.findByRole("group", { name: "Diff of greeter.py" });
-    await userEvent.click(within(logicList()).getByRole("button", { name: /Retries are added/ }));
     const retries = item("Retries are added");
-    expect(await within(retries).findByText("Matches 2 places in the diff, so none is highlighted.")).toBeVisible();
-    expect(within(retries).queryByRole("button", { name: "Show in the diff" })).toBeNull();
+    expect(await within(retries).findByText("In 2 places in the diff")).toBeVisible();
+    expect(within(retries).queryByRole("button", { name: /Show in diff/ })).toBeNull();
     await userEvent.keyboard("n");
     expect(focused(diff)).toEqual([]);
     expect(within(diff).queryByRole("button", { name: /Show explanation/ })).toBeNull();
   });
 
   it("shows the diff side by side by default, inline on request, and remembers the choice", async () => {
-    await openRun(standardRoutes(run), "changes", "?file=greeter.py");
+    await openRun(standardRoutes(run), "files", "?file=greeter.py");
     const diff = await screen.findByRole("group", { name: "Diff of greeter.py" });
     const layout = screen.getByRole("group", { name: "Diff layout (s)" });
     expect(within(layout).getByRole("button", { name: "Side by side" })).toHaveAttribute("aria-pressed", "true");
@@ -781,49 +857,50 @@ describe("changes view with the agent's explanations", () => {
   });
 
   it("shows new files inline, since one side would be empty", async () => {
-    await openRun(standardRoutes(run), "changes", "?file=tests%2Ftest_greeter.py");
+    await openRun(standardRoutes(run), "files", "?file=tests%2Ftest_greeter.py");
     const diff = await screen.findByRole("group", { name: "Diff of tests/test_greeter.py" });
     expect(screen.getByText("New file, shown inline")).toBeInTheDocument();
     expect(diff.querySelector(".line--split")).toBeNull();
   });
 
   it("says which related files changed in this run and opens them", async () => {
-    await openRun(standardRoutes(run), "changes", "?file=greeter.py");
-    const works = screen.getByRole("region", { name: "Works with" });
-    const list = await expand("Works with 3 files", works);
-    const items = within(list).getAllByRole("button");
-    expect(items.map((b) => b.textContent)).toEqual([
-      "→Uses cli.pyRead but not changedCalls greet() with user input.",
-      "→Uses tests/test_greeter.pyChangedTests the new branch.",
+    await openRun(standardRoutes(run), "files", "?file=greeter.py");
+    // Visible without a click; only a file that did not change in this run says so.
+    const list = screen.getByRole("list", { name: "Related files" });
+    expect(within(list).getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+      "Usescli.pyCalls greet() with user input. (read, not changed)",
+      "Usestest_greeter.pyTests the new branch.",
       // Explained by the agent, but ScribeRun saw no change to it.
-      "→Uses docs/usage.mdNot changed in this runDocuments greet().",
+      "Usesusage.mdDocuments greet(). (not changed in this run)",
     ]);
-    await userEvent.click(items[1]);
+    // The file name is the link; the relationship is plain text beside it.
+    await userEvent.click(within(list).getByRole("button", { name: "test_greeter.py" }));
     const tests = await screen.findByRole("article", { name: "File tests/test_greeter.py" });
-    // From the other side, the link reads in the other direction.
-    expect(within(tests).getByRole("region", { name: "Works with" })).toHaveTextContent("→Uses greeter.pyChanged");
+    expect(within(tests).getByRole("list", { name: "Related files" })).toHaveTextContent("Usesgreeter.pyExercises greet('').");
   });
 
   it("describes an unchanged context file without showing or implying its contents", async () => {
-    const fetchMock = await openRun(standardRoutes(run), "changes", "?file=cli.py");
+    const fetchMock = await openRun(standardRoutes(run), "files", "?file=cli.py");
     const pane = screen.getByRole("article", { name: "Context file cli.py" });
     expect(pane).toHaveTextContent("Not changed in this run");
     expect(pane).toHaveTextContent("Command-line entry point.");
-    expect(pane).toHaveTextContent(/Why it matters here\s*Calls greet\(\) with user input\./);
-    expect(pane).toHaveTextContent("reflects what Claude read during the task");
+    expect(within(pane).getByRole("region", { name: "Why it matters here" })).toHaveTextContent("Calls greet() with user input.");
+    expect(pane).toHaveTextContent("as Claude read it during the task");
     expect(pane).toHaveTextContent("it may have changed since");
-    expect(within(pane).getByRole("region", { name: "Works with" })).toHaveTextContent("greeter.py");
+    expect(within(pane).getByRole("list", { name: "Related files" })).toHaveTextContent("Used bygreeter.py");
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes("path=cli.py"))).toBe(false);
   });
 
   it("treats a file the agent calls cosmetic like any other, and keeps a removed file's lines until asked", async () => {
     const cosmetic = structuredClone(run);
     cosmetic.report!.file_notes[2].logic_changes = [logicOf("Rename a variable", { significance: "cosmetic" })];
-    await openRun(standardRoutes(cosmetic), "changes", "?file=old%2Flegacy.py");
+    await openRun(standardRoutes(cosmetic), "files", "?file=old%2Flegacy.py");
     const pane = screen.getByRole("article", { name: "File old/legacy.py" });
-    expect(within(explanation()).getByRole("heading", { name: /^The agent's explanation\s*· Cosmetic change$/ })).toBeInTheDocument();
-    // Its logic change is listed like any other, labelled with the agent's word for it.
-    expect(within(logicList()).getByRole("button", { name: /Rename a variable/ })).toHaveTextContent("Cosmetic");
+    expect(explanation()).toHaveTextContent("Old formatter.");
+    // Its logic change is listed like any other, labelled with the agent's word for it, one line until opened.
+    const rename = toggleOf("Rename a variable");
+    expect(rename).toHaveTextContent("Cosmetic");
+    expect(rename).toHaveAttribute("aria-expanded", "false");
 
     // A removed file is a wall of red: it is summarised until asked for.
     expect(await within(pane).findByText(/8 lines removed\./)).toBeInTheDocument();
@@ -835,7 +912,7 @@ describe("changes view with the agent's explanations", () => {
   it("says so when a file has no explanation or no observed change", async () => {
     const bare = structuredClone(run);
     bare.report!.file_notes = bare.report!.file_notes.filter((note) => note.path !== "old/legacy.py");
-    await openRun(standardRoutes(bare), "changes", "?file=old%2Flegacy.py");
+    await openRun(standardRoutes(bare), "files", "?file=old%2Flegacy.py");
     expect(screen.getByRole("article", { name: "File old/legacy.py" })).toHaveTextContent(
       "The agent's report does not explain this file.",
     );
@@ -852,13 +929,12 @@ describe("changes view with the agent's explanations", () => {
         nodeOf("node-mod", { name: "greeter", kind: "module", behavior_change: "unchanged", paths: ["greeter.py"] }),
       ],
     });
-    await openRun(standardRoutes(older), "changes", "?file=greeter.py");
+    await openRun(standardRoutes(older), "files", "?file=greeter.py");
     expect(within(logicList()).getAllByRole("listitem")).toHaveLength(1);
     expect(logicList()).toHaveTextContent("Rejects empty names.");
     await linkedDiff(1);
-    await userEvent.click(within(logicList()).getByRole("button", { name: /greet/ }));
-    expect(within(logicList()).getByRole("button", { name: "Show in the diff" })).toBeVisible();
-    expect(screen.getByText("Taken from the components this older report describes.")).toBeInTheDocument();
+    expect(within(logicList()).getByRole("button", { name: /^Show in diff: greet, line \d+$/ })).toBeVisible();
+    expect(screen.getByText("From the components this older report describes.")).toBeInTheDocument();
   });
 });
 
@@ -894,14 +970,14 @@ describe("before and after across files", () => {
 
   it("opens a former Behavior link on the change's file, with its comparison open", async () => {
     await openChange();
-    expect(tab("Changes")).toHaveAttribute("aria-current", "page");
+    expect(tab("Files")).toHaveAttribute("aria-current", "page");
     const region = screen.getByRole("region", { name: "Behavior across files" });
     expect(within(region).getByRole("button", { name: /Empty names are rejected/ })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("article", { name: "File greeter.py" })).toBeInTheDocument();
   });
 
   it("stays closed on the file until asked for", async () => {
-    await openRun(standardRoutes(run), "changes", "?file=greeter.py");
+    await openRun(standardRoutes(run), "files", "?file=greeter.py");
     const region = screen.getByRole("region", { name: "Behavior across files" });
     expect(within(region).getByRole("button", { name: /Empty names are rejected/ })).toHaveAttribute("aria-expanded", "false");
   });
@@ -912,7 +988,7 @@ describe("before and after across files", () => {
     const lanes = within(diagram).getAllByRole("link");
     expect(lanes.map((a) => a.textContent)).toEqual(["mainfunction", "greetfunction", "check_namefunction"]);
     // Each component opens the file it lives in.
-    expect(lanes[0]).toHaveAttribute("href", `#/runs/${RUN_ID}/changes?file=cli.py`);
+    expect(lanes[0]).toHaveAttribute("href", `#/runs/${RUN_ID}/files?file=cli.py`);
     expect(rows()).toEqual([
       "main to greet: calls greet(name)Unchanged",
       "greet: formats the name uncheckedOnly before",
@@ -978,15 +1054,20 @@ describe("sidebar", () => {
     expect(views).not.toHaveTextContent("sample-repo");
     expect(within(views).getAllByRole("link").map((a) => a.querySelector(".sidenav__text")?.textContent)).toEqual([
       "Overview",
-      "Changes",
+      "Files",
     ]);
     await userEvent.click(within(screen.getByRole("navigation", { name: "Primary" })).getByRole("link", { name: "All runs" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Runs" })).toBeInTheDocument();
   });
 
-  it("opens the shortcuts from the sidebar button too", async () => {
+  it("opens the shortcuts from the keyboard icon in the content's top-right corner too", async () => {
     await openRun();
-    const button = screen.getByRole("button", { name: /Keyboard shortcuts/ });
+    const button = screen.getByRole("button", { name: "Keyboard shortcuts" });
+    // In the workspace, not the sidebar; an icon with a tooltip that names the key.
+    expect(screen.getByRole("main")).toContainElement(button);
+    expect(screen.getByRole("banner")).not.toContainElement(button);
+    expect(button).toHaveAttribute("title", "Keyboard shortcuts (?)");
+    expect(button.querySelector("svg")).not.toBeNull();
     await userEvent.click(button);
     expect(button).toHaveAttribute("aria-expanded", "true");
     const dialog = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
@@ -997,6 +1078,9 @@ describe("sidebar", () => {
   it("switches between light and dark and remembers the choice", async () => {
     await openRun();
     const theme = screen.getByRole("group", { name: "Theme" });
+    // Still at the bottom of the sidebar, each option with its icon.
+    expect(screen.getByRole("banner")).toContainElement(theme);
+    for (const name of ["Light", "Dark"]) expect(within(theme).getByRole("button", { name }).querySelector("svg")).not.toBeNull();
     expect(document.documentElement.dataset.theme).toBe("dark");
     expect(within(theme).getByRole("button", { name: "Dark" })).toHaveAttribute("aria-pressed", "true");
     await userEvent.click(within(theme).getByRole("button", { name: "Light" }));
@@ -1042,7 +1126,7 @@ describe("live updates", () => {
       calls += 1;
       return fileList(calls === 1 ? [file("greeter.py")] : [file("greeter.py"), file("new_module.py", { change_type: "added" })]);
     };
-    await openRun(standardRoutes(detailOf(), { [`/api/runs/${RUN_ID}/files`]: growing }), "changes");
+    await openRun(standardRoutes(detailOf(), { [`/api/runs/${RUN_ID}/files`]: growing }), "files");
     expect(screen.queryByRole("button", { name: /new_module\.py/ })).toBeNull();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2100);
@@ -1086,7 +1170,7 @@ describe("live updates", () => {
 
 describe("changes view", () => {
   it("shows changed files as a tree with change types and line counts", async () => {
-    await openRun(standardRoutes(), "changes");
+    await openRun(standardRoutes(), "files");
     const tree = screen.getByRole("navigation", { name: "Changed files" });
     // The count is already in the run's status line and the sidebar, so the list does not repeat it.
     expect(within(tree).queryByText(/files changed/)).toBeNull();
@@ -1099,7 +1183,7 @@ describe("changes view", () => {
   });
 
   it("gives each file a readable accessible name (status, name and counts separated)", async () => {
-    await openRun(standardRoutes(), "changes");
+    await openRun(standardRoutes(), "files");
     expect(screen.getByRole("button", { name: /^Modified greeter\.py/ })).toHaveAccessibleName(
       "Modified greeter.py +2 −1",
     );
@@ -1118,7 +1202,7 @@ describe("changes view", () => {
         [`/api/runs/${RUN_ID}/files`]: list,
         [diffUrl("b.py")]: diffOf("b.py", "--- a/b.py\n+++ b/b.py\n@@ -1 +1 @@\n+first with a diff\n"),
       }),
-      "changes",
+      "files",
     );
     expect((await screen.findByRole("group", { name: "Diff of b.py" })).textContent).toContain("first with a diff");
     expect(screen.getByRole("button", { name: /b\.py/ })).toHaveAttribute("aria-current", "true");
@@ -1126,14 +1210,14 @@ describe("changes view", () => {
 
   it("shows a file's diff with line numbers and switches when another file is chosen", async () => {
     window.localStorage.setItem("scriberun:diff-layout", "unified");
-    await openRun(standardRoutes(), "changes");
+    await openRun(standardRoutes(), "files");
     await userEvent.click(screen.getByRole("button", { name: /^Modified greeter\.py/ }));
     const diff = await screen.findByRole("group", { name: "Diff of greeter.py" });
     expect(diff.textContent).toContain("    if not n:");
     const added = diff.querySelector(".line--add")!;
     expect(added.textContent).toBe("2+    if not n:"); // new line number, marker, text
     expect(diff.querySelector(".line--del")!.textContent).toBe("2-    return n");
-    await waitFor(() => expect(window.location.hash).toBe(`#/runs/${RUN_ID}/changes?file=greeter.py`));
+    await waitFor(() => expect(window.location.hash).toBe(`#/runs/${RUN_ID}/files?file=greeter.py`));
 
     await userEvent.click(screen.getByRole("button", { name: /test_greeter\.py/ }));
     expect((await screen.findByRole("group", { name: "Diff of tests/test_greeter.py" })).textContent).toContain(
@@ -1144,7 +1228,7 @@ describe("changes view", () => {
   });
 
   it("collapses a section of a diff and all of them at once", async () => {
-    await openRun(standardRoutes(), "changes", "?file=greeter.py");
+    await openRun(standardRoutes(), "files", "?file=greeter.py");
     const diff = await screen.findByRole("group", { name: "Diff of greeter.py" });
     // A section is named by the line it starts at, with the enclosing function from its header.
     const first = within(diff).getByRole("button", { name: /^Line 1 def greet\(n\):/ });
@@ -1160,7 +1244,7 @@ describe("changes view", () => {
   });
 
   it("collapses and expands directories", async () => {
-    await openRun(standardRoutes(), "changes");
+    await openRun(standardRoutes(), "files");
     const dir = screen.getByRole("button", { name: /^tests\// });
     await userEvent.click(dir);
     expect(dir).toHaveAttribute("aria-expanded", "false");
@@ -1170,7 +1254,7 @@ describe("changes view", () => {
   });
 
   it("filters the file list and moves through it with j and k", async () => {
-    await openRun(standardRoutes(), "changes");
+    await openRun(standardRoutes(), "files");
     const tree = screen.getByRole("navigation", { name: "Changed files" });
     // Display order: old/legacy.py, tests/test_greeter.py, greeter.py. The first has a diff.
     expect(within(tree).getByRole("button", { name: /legacy\.py/ })).toHaveAttribute("aria-current", "true");
@@ -1197,7 +1281,7 @@ describe("changes view", () => {
 
   it("renders file contents as text, never as HTML", async () => {
     const hostile = "--- a/greeter.py\n+++ b/greeter.py\n@@ -1 +1 @@\n+<img src=x onerror=alert(1)><script>boom()</script>\n";
-    await openRun(standardRoutes(detailOf(), { [diffUrl("greeter.py")]: diffOf("greeter.py", hostile) }), "changes", "?file=greeter.py");
+    await openRun(standardRoutes(detailOf(), { [diffUrl("greeter.py")]: diffOf("greeter.py", hostile) }), "files", "?file=greeter.py");
     const diff = await screen.findByRole("group", { name: "Diff of greeter.py" });
     expect(diff.textContent).toContain("<img src=x onerror=alert(1)>");
     expect(document.querySelector("img")).toBeNull();
@@ -1209,7 +1293,7 @@ describe("changes view", () => {
       file(".env", { content: "sensitive", has_diff: false, additions: 0, deletions: 0 }),
       file("logo.png", { content: "binary", has_diff: false }),
     ]);
-    const fetchMock = await openRun(standardRoutes(detailOf(), { [`/api/runs/${RUN_ID}/files`]: list }), "changes");
+    const fetchMock = await openRun(standardRoutes(detailOf(), { [`/api/runs/${RUN_ID}/files`]: list }), "files");
     expect(await screen.findByText(/never stores its content/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /logo\.png/ }));
     expect(await screen.findByText(/Binary file/)).toBeInTheDocument();
@@ -1218,14 +1302,14 @@ describe("changes view", () => {
 
   it("flags truncated change lists and truncated diffs", async () => {
     const list = { ...fileList([file("greeter.py", { diff_truncated: true })]), total_changed: 900, truncated: true };
-    await openRun(standardRoutes(detailOf(), { [`/api/runs/${RUN_ID}/files`]: list }), "changes");
+    await openRun(standardRoutes(detailOf(), { [`/api/runs/${RUN_ID}/files`]: list }), "files");
     expect(await screen.findByText("Listing 1 of 900 changed files")).toBeInTheDocument();
     expect(await screen.findByText("Diff truncated")).toBeInTheDocument();
   });
 
   it("is honest about an incomplete starting-state capture", async () => {
     const baseline = { status: "partial" as const, tracked_files: 3, skipped: { binary: 0, oversize: 0, sensitive: 0, budget: 4 }, note: "Baseline size budget reached." };
-    await openRun(standardRoutes(detailOf({ baseline })), "changes");
+    await openRun(standardRoutes(detailOf({ baseline })), "files");
     expect(await screen.findByText(/starting-state capture is partial/)).toBeInTheDocument();
     expect(screen.getByText(/Baseline size budget reached/)).toBeInTheDocument();
   });
@@ -1233,7 +1317,7 @@ describe("changes view", () => {
   it("explains an empty change list differently when changes were reverted", async () => {
     await openRun(
       standardRoutes(detailOf({ state: "stopped", code_changed: true }), { [`/api/runs/${RUN_ID}/files`]: fileList([]) }),
-      "changes",
+      "files",
     );
     expect(await screen.findByText(/none remain compared with the starting state/)).toBeInTheDocument();
   });
@@ -1242,7 +1326,7 @@ describe("changes view", () => {
     const routes = standardRoutes();
     delete routes[`/api/runs/${RUN_ID}/files`];
     mockApi(routes);
-    window.location.hash = `#/runs/${RUN_ID}/changes`;
+    window.location.hash = `#/runs/${RUN_ID}/files`;
     render(<App />);
     expect(await screen.findByText(/Cannot load changed files/)).toBeInTheDocument();
   });

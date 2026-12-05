@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lineKey, locate, parseDiff, splitRows } from "./diff";
+import { lineKey, locate, parseDiff, splitRows, startLine } from "./diff";
 
 const DIFF = [
   "--- a/greeter.py",
@@ -108,8 +108,34 @@ describe("locate", () => {
     if (where.status === "found") expect([...where.lines]).toEqual([lineKey(0, 1)]);
   });
 
-  it("does not match unchanged lines", () => {
-    expect(locate(TWO_SECTIONS, ["log('x')"], [])).toEqual({ status: "none" });
+  it("prefers changed lines, and uses an unchanged line shown in the diff only when no changed line matches", () => {
+    // Only on an unchanged line: still exact text from the captured diff, and unique.
+    expect(locate(TWO_SECTIONS, ["log('x')"], [])).toEqual({
+      status: "found",
+      by: "snippet",
+      hunks: [1],
+      lines: new Set([lineKey(1, 2)]),
+    });
+    // "def charge(order):" is unchanged, but the other snippet matches a changed line, so only that one is used.
+    const both = locate(TWO_SECTIONS, ["def charge(order):", "retry(send, key)"], []);
+    expect(both).toEqual({ status: "found", by: "snippet", hunks: [0], lines: new Set([lineKey(0, 3)]) });
+    // A snippet that matches changed lines ambiguously is never resolved through unchanged lines.
+    expect(locate(TWO_SECTIONS, ["retry(send"], [])).toEqual({ status: "ambiguous", sections: 2 });
+    expect(locate(TWO_SECTIONS, ["nowhere at all"], [])).toEqual({ status: "none" });
+  });
+
+  it("finds a unique name on an unchanged line when no changed line or header has it", () => {
+    const plain = parseDiff(["@@ -1,2 +1,3 @@", " def greet(n):", "+    check(n)", "     return n"].join("\n"));
+    expect(locate(plain, [], ["greet"])).toEqual({ status: "found", by: "name", hunks: [0], lines: new Set([lineKey(0, 0)]) });
+    // A name already found on a changed line is not looked for again elsewhere.
+    expect(locate(plain, [], ["check"])).toEqual({ status: "found", by: "name", hunks: [0], lines: new Set([lineKey(0, 1)]) });
+  });
+
+  it("gives the line a found change starts at, and none otherwise", () => {
+    expect(startLine(TWO_SECTIONS, locate(TWO_SECTIONS, ["retry(send, key)"], []))).toBe(3);
+    expect(startLine(TWO_SECTIONS, locate(TWO_SECTIONS, ["key = None"], []))).toBe(2); // removed: old number
+    expect(startLine(TWO_SECTIONS, locate(TWO_SECTIONS, ["retry(send"], []))).toBeNull();
+    expect(startLine(TWO_SECTIONS, null)).toBeNull();
   });
 
   it("falls back to a unique function name, including in the section header", () => {

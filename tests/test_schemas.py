@@ -204,7 +204,7 @@ def test_version_2_paths_must_be_repo_relative(path: str) -> None:
 def test_version_2_fields_are_bounded_and_strict() -> None:
     note = {"path": "a.py", "role": "x"}
     with pytest.raises(ValidationError):
-        validate(make_report(file_notes=[{**note, "path": f"f{i}.py"} for i in range(61)]))
+        validate(make_report(file_notes=[{**note, "path": f"f{i}.py"} for i in range(301)]))
     with pytest.raises(ValidationError):
         validate(make_report(file_notes=[{**note, "role": "x" * 301}]))
     with pytest.raises(ValidationError):
@@ -573,3 +573,18 @@ def test_version_3_fields_are_bounded_and_strict() -> None:
     broken(lambda d: d["impacts"][0].update(paths=["/abs/path.py"]))
     broken(lambda d: d.update(impacts=[d["impacts"][0]] * 13))
     broken(lambda d: d["nodes"][0].update(status="rewritten"))
+
+
+def test_every_changed_file_can_have_a_note_even_in_a_large_run() -> None:
+    """The description asks for one note per changed file; the limit leaves room for large runs."""
+    from scriberun.schemas import MAX_FILE_NOTES
+
+    notes = [
+        {"path": f"src/m{i}.py", "role": "Module.", "change": "Renamed a variable."}
+        for i in range(MAX_FILE_NOTES)
+    ]
+    assert len(validate(make_report(file_notes=notes)).file_notes) == MAX_FILE_NOTES == 300
+    with pytest.raises(ValidationError):
+        validate(make_report(file_notes=[*notes, {"path": "x.py", "role": "r"}]))
+    description = RunReport.model_json_schema()["properties"]["file_notes"]["description"]
+    assert "every changed file" in description and "worth explaining" not in description

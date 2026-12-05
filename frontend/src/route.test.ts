@@ -15,17 +15,25 @@ describe("parseHash", () => {
   });
 
   it("reads the view and the in-view selection", () => {
-    expect(parseHash(`#/runs/${ID}/changes?file=src%2Fa.py`)).toEqual({
+    expect(parseHash(`#/runs/${ID}/files?file=src%2Fa.py`)).toEqual({
       runId: ID,
-      view: "changes",
+      view: "files",
       params: { file: "src/a.py" },
     });
   });
 
-  it("sends links to the former Behavior and Verification views to Changes and the overview", () => {
+  it("opens links to the former Changes view, with their selection, in Files", () => {
+    expect(parseHash(`#/runs/${ID}/changes?file=src%2Fa.py`)).toEqual({
+      runId: ID,
+      view: "files",
+      params: { file: "src/a.py" },
+    });
+  });
+
+  it("sends links to the former Behavior and Verification views to Files and the overview", () => {
     expect(parseHash(`#/runs/${ID}/behavior?change=change-1`)).toEqual({
       runId: ID,
-      view: "changes",
+      view: "files",
       params: { change: "change-1" },
     });
     expect(parseHash(`#/runs/${ID}/verification`).view).toBe("overview");
@@ -39,12 +47,12 @@ describe("parseHash", () => {
 describe("runHref", () => {
   it("round-trips through parseHash, including paths with spaces and symbols", () => {
     const path = "src/my file & more/a+b.py";
-    const href = runHref(ID, "changes", { file: path });
-    expect(parseHash(href)).toEqual({ runId: ID, view: "changes", params: { file: path } });
+    const href = runHref(ID, "files", { file: path });
+    expect(parseHash(href)).toEqual({ runId: ID, view: "files", params: { file: path } });
   });
 
   it("keeps the overview link short and drops empty selections", () => {
     expect(runHref(ID)).toBe(`#/runs/${ID}`);
-    expect(runHref(ID, "changes", { file: undefined })).toBe(`#/runs/${ID}/changes`);
+    expect(runHref(ID, "files", { file: undefined })).toBe(`#/runs/${ID}/files`);
   });
 });

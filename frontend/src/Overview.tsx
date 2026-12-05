@@ -11,6 +11,7 @@ import { ActivityLog, ConcernsAndLimitations, Tests } from "./Checks";
 import { BehaviorComparison } from "./Comparison";
 import { formatAbsolute, formatDuration, stateLabel, summaryAfterTitle } from "./format";
 import {
+  explanationCoverage,
   observedChecks,
   reviewPriorities,
   unattachedChanges,
@@ -43,7 +44,7 @@ function PriorityItem({ runId, item, filesLoaded }: { runId: string; item: Revie
           <span className="priority__label">Check:</span> {item.check}
         </p>
       )}
-      <a className="priority__where" href={runHref(runId, "changes", { file: item.path })} onClick={onClick}>
+      <a className="priority__where" href={runHref(runId, "files", { file: item.path })} onClick={onClick}>
         <PathText path={item.path} />
         {item.symbol && <span className="priority__symbol">{item.symbol}</span>}
         {filesLoaded && !item.file && <span className="quiet">· no change observed</span>}
@@ -54,7 +55,7 @@ function PriorityItem({ runId, item, filesLoaded }: { runId: string; item: Revie
 
 function ReviewFirst({ run, files }: { run: RunDetail; files: ChangedFile[] | null }) {
   const items = useMemo(() => reviewPriorities(run.report, files ?? []), [run.report, files]);
-  // Nothing reported means nothing to show; every change is still listed under Changes.
+  // Nothing reported means nothing to show; every change is still listed under Files.
   if (items.length === 0) return null;
   return (
     <Block title="Review first">
@@ -210,8 +211,10 @@ export function Overview({
   const actions = report?.review_guide.next_actions ?? [];
   // The first sentence is already the page title.
   const summary = report ? summaryAfterTitle(report.summary) : "";
-  // Comparisons that name no file cannot be shown in Changes, so they are kept here.
+  // Comparisons that name no file cannot be shown in Files, so they are kept here.
   const loose = useMemo(() => unattachedChanges(report, index), [report, index]);
+  // Observed files against the report's file notes, counted by path.
+  const coverage = run.state === "unobserved" ? null : explanationCoverage(report, files);
 
   return (
     <div className="doc">
@@ -220,6 +223,14 @@ export function Overview({
           {summary && <p className="doc__summary">{summary}</p>}
           <p className="doc__source">
             Written by the agent. Anything marked <ObservedMark /> was recorded by ScribeRun.
+            {coverage && (
+              <>
+                {" "}
+                <span className="doc__coverage">
+                  {coverage.explained} of {coverage.total} {coverage.total === 1 ? "file" : "files"} explained.
+                </span>
+              </>
+            )}
           </p>
         </section>
       ) : (
@@ -229,7 +240,7 @@ export function Overview({
             : "No structured report was received for this run, so there is no analysis to show. ScribeRun does not fill the gap with guesses."}
           {run.state === "unobserved"
             ? " No activity was observed for this run either."
-            : " The observed changes and diffs are under Changes."}
+            : " The observed changes and diffs are under Files."}
         </Notice>
       )}
 

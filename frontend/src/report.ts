@@ -342,7 +342,7 @@ export function reportedPaths(report: RunReport | null): string[] {
   return [...paths];
 }
 
-/** Behavior changes that point at no file, so Changes cannot show them next to one. */
+/** Behavior changes that point at no file, so Files cannot show them next to one. */
 export function unattachedChanges(report: RunReport | null, index: ReportIndex): BehaviorChange[] {
   if (!report) return [];
   return comparisonsOf(report).filter((change) => pathsForChange(index, change).length === 0);
@@ -434,4 +434,18 @@ export function observedChecks(events: ActivityEvent[]): ObservedChecks {
   const tests = events.filter((event) => event.detail.test_run);
   const errors = events.filter((event) => !event.detail.test_run && event.status !== "ok");
   return { tests, errors, failedTests: tests.filter((event) => event.status !== "ok").length };
+}
+
+/**
+ * How many of the files ScribeRun observed changing have a note in the agent's report: a plain
+ * count of paths, so nothing about the notes' quality is implied. Null when there is nothing to
+ * compare (no report, or no observed files).
+ */
+export function explanationCoverage(
+  report: RunReport | null,
+  files: ChangedFile[] | null,
+): { explained: number; total: number } | null {
+  if (!report || !files || files.length === 0) return null;
+  const noted = new Set(report.file_notes.map((note) => note.path));
+  return { explained: files.filter((file) => noted.has(file.path)).length, total: files.length };
 }

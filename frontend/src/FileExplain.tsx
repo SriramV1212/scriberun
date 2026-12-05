@@ -1,15 +1,17 @@
 /**
- * The agent's explanation of one file, above its diff: what to check, what the file is for, why
- * it changed, one line per logic change (opened on request and linked to the code it explains),
- * and the files it works with. Everything here is a claim; the diff below it is the evidence, so
- * the agent's own labels (such as "cosmetic") never hide or dim anything.
+ * The agent's explanation of one file, above its diff, as full-width sections in a fixed order:
+ * Responsibility, What changed, Why, Logic changes and Related files. Each logic change opens and
+ * closes with its chevron, shows how the code behaved before and after side by side, and has one
+ * navigation action, "Show in diff", which highlights the lines it describes. The number before
+ * its title is repeated in the diff's gutter. Everything here comes from the agent's report and is
+ * labelled so for assistive technology; the diff below is what ScribeRun observed.
  */
-import { useId } from "react";
+import { useState, type ReactNode } from "react";
 import { BehaviorComparison } from "./Comparison";
 import type { Location } from "./diff";
 import { changesForPath, fileLinks, type Explained, type ReportIndex, type ReviewPriority } from "./report";
-import { Disclosure, PathText } from "./ui";
-import type { ChangedFile, ChangeType, RunDetail, Significance } from "./types";
+import { Disclosure } from "./ui";
+import type { ChangedFile, ChangeType, ContextFile, RunDetail } from "./types";
 
 /** A review priority with its number on the overview. */
 export interface NumberedItem {
@@ -17,47 +19,76 @@ export interface NumberedItem {
   item: ReviewPriority;
 }
 
-export const SIGNIFICANCE_LABEL: Record<Significance, string> = {
-  behavior: "Behavior change",
-  supporting: "Supporting change",
-  cosmetic: "Cosmetic change",
-};
+/** How many related files show before the rest are folded away. */
+const RELATED_SHOWN = 5;
+
+const same = (a: string | null | undefined, b: string | null | undefined) =>
+  Boolean(a && b) && a!.trim().toLowerCase().replace(/\.$/, "") === b!.trim().toLowerCase().replace(/\.$/, "");
 
 // -------------------------------------------------------------------------------------------------
-// What to check
+// Text
 // -------------------------------------------------------------------------------------------------
 
-function Checks({ items, note }: { items: NumberedItem[]; note: string | null }) {
-  if (items.length === 0 && !note) return null;
+/**
+ * The agent's text with `backticked` names shown as code. Everything stays a text node: report
+ * text is never parsed as HTML.
+ */
+export function RichText({ text }: { text: string }) {
+  const parts = text.split(/`([^`\n]+)`/);
   return (
-    <ul className="checks" aria-label="What to check">
-      {items.map(({ n, item }) => (
-        <li key={n} className="check">
-          <span className={`check__no${item.high ? " check__no--high" : ""}`} title="Its number under Review first on the overview">
-            {n}
-          </span>
-          <div className="check__body">
-            <p className="check__title">
-              {item.title}
-              {item.high && <span className="priority__high">High</span>}
-            </p>
-            {item.check && (
-              <p className="check__text">
-                <span className="priority__label">Check:</span> {item.check}
-              </p>
-            )}
-          </div>
+    <>
+      {parts.map((part, i) => (i % 2 === 1 ? <code key={i}>{part}</code> : part))}
+    </>
+  );
+}
+
+/**
+ * Split a summary that lists several changes into its items: one per line, or separated by
+ * semicolons. A single statement stays a single item.
+ */
+export function listItems(text: string): string[] {
+  const lines = text.split(/\n+/).map((s) => s.trim()).filter(Boolean);
+  if (lines.length > 1) return lines.map((line) => line.replace(/^[-*•]\s*/, ""));
+  const clauses = text.split(/;\s+/).map((s) => s.trim()).filter(Boolean);
+  // Clauses of one sentence become items of a list: each starts with a capital.
+  return clauses.length > 1 ? clauses.map((c) => c.charAt(0).toUpperCase() + c.slice(1)) : [text.trim()];
+}
+
+/** Text that may list several things: bullets when it does, a paragraph when it does not. */
+function Prose({ text, list = false }: { text: string; list?: boolean }) {
+  const items = list ? listItems(text) : [text];
+  if (items.length === 1) {
+    return (
+      <p className="explain__text">
+        <RichText text={items[0]} />
+      </p>
+    );
+  }
+  return (
+    <ul className="explain__bullets">
+      {items.map((item, i) => (
+        <li key={i}>
+          <RichText text={item.replace(/[.;]$/, "")} />
         </li>
       ))}
-      {note && (
-        <li className="check">
-          <span className="check__no check__no--plain" aria-hidden="true" />
-          <p className="check__text check__body">
-            <span className="priority__label">Check:</span> {note}
-          </p>
-        </li>
-      )}
     </ul>
+  );
+}
+
+/** One full-width section of the explanation, under its heading (with a control at its right). */
+function Part({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="explain__part" aria-label={title}>
+      {action ? (
+        <div className="explain__titlebar">
+          <h3 className="explain__title">{title}</h3>
+          {action}
+        </div>
+      ) : (
+        <h3 className="explain__title">{title}</h3>
+      )}
+      {children}
+    </section>
   );
 }
 
@@ -65,37 +96,45 @@ function Checks({ items, note }: { items: NumberedItem[]; note: string | null })
 // Logic changes
 // -------------------------------------------------------------------------------------------------
 
-/** Where a change is in the diff, said plainly; a found change offers to show it. */
-function LocationNote({
+/**
+ * The one navigation action of a logic change. A change not found in exactly one place says why
+ * instead, and never points at a guessed line.
+ */
+function ShowInDiff({
+  title,
   location,
+  line,
   onShow,
 }: {
+  title: string;
   location: Location | null | undefined;
+  line: number | null;
   onShow: () => void;
 }) {
-  if (location === undefined) return null;
-  if (location === null) return <p className="logic__where">No diff to link to.</p>;
+  if (location === undefined || location === null) return null;
   if (location.status === "found") {
     return (
-      <p className="logic__where">
-        <button type="button" className="text-button text-button--accent" onClick={onShow}>
-          Show in the diff
-        </button>
-      </p>
+      <button
+        type="button"
+        className="text-button text-button--accent logic__show"
+        onClick={onShow}
+        aria-label={`Show in diff: ${title}${line !== null ? `, line ${line}` : ""}`}
+      >
+        Show in diff
+      </button>
     );
   }
-  if (location.status === "ambiguous") {
-    return <p className="logic__where">Matches {location.sections} places in the diff, so none is highlighted.</p>;
-  }
-  return <p className="logic__where">Not found in the diff.</p>;
-}
-
-function Fact({ label, children }: { label: string; children: string }) {
   return (
-    <div className="logic__fact">
-      <dt>{label}</dt>
-      <dd>{children}</dd>
-    </div>
+    <span
+      className="logic__nolink"
+      title={
+        location.status === "ambiguous"
+          ? "The code this refers to appears in several places, so none is highlighted."
+          : "The names and snippets the agent gave were not found in the captured diff."
+      }
+    >
+      {location.status === "ambiguous" ? `In ${location.sections} places in the diff` : "Not found in the diff"}
+    </span>
   );
 }
 
@@ -103,50 +142,70 @@ function LogicItem({
   change,
   i,
   location,
+  line,
   active,
   open,
   changeType,
+  fileWhy,
   onToggle,
   onShow,
 }: {
   change: Explained;
   i: number;
   location: Location | null | undefined;
+  line: number | null;
   active: boolean;
   open: boolean;
   changeType: ChangeType | null;
+  /** The file's own reason, so a change that only repeats it does not say it again. */
+  fileWhy: string | null;
   onToggle: () => void;
   onShow: () => void;
 }) {
-  const panel = useId();
+  const panel = `logic-panel-${i}`;
   const hasBefore = Boolean(change.before) && changeType !== "added";
+  const why = change.why && !same(change.why, fileWhy) ? change.why : null;
   return (
     <li id={`logic-${i}`} className={`logic__item${active ? " logic__item--active" : ""}`}>
-      <button type="button" className="logic__row" aria-expanded={open} aria-controls={panel} onClick={onToggle}>
-        <span className="logic__no" aria-hidden="true">
-          {i + 1}
-        </span>
-        <span className="logic__title">{change.title}</span>
-        {change.significance !== "behavior" && (
-          <span className="logic__kind">{change.significance === "cosmetic" ? "Cosmetic" : "Supporting"}</span>
-        )}
-        <span className="disclosure__chevron" aria-hidden="true" />
-      </button>
-      <div id={panel} className="logic__panel" hidden={!open}>
-        <dl className="logic__facts">
-          {hasBefore && <Fact label="Before">{change.before!}</Fact>}
-          <Fact label={hasBefore ? "Now" : "What it does"}>{change.after}</Fact>
-          {change.why && <Fact label="Why">{change.why}</Fact>}
-          {change.consequences && <Fact label="Watch for">{change.consequences}</Fact>}
-        </dl>
-        {change.symbols.length > 0 && (
-          <p className="logic__symbols">
-            {change.symbols.map((symbol) => (
-              <code key={symbol}>{symbol}</code>
-            ))}
+      <div className="logic__head">
+        <button type="button" className="logic__toggle" aria-expanded={open} aria-controls={panel} onClick={onToggle}>
+          <span className="chevron" aria-hidden="true" />
+          <span className="logic__no" aria-hidden="true">
+            {i + 1}
+          </span>
+          <span className="logic__title">{change.title}</span>
+          {change.significance !== "behavior" && (
+            <span className="logic__kind">{change.significance === "cosmetic" ? "Cosmetic" : "Supporting"}</span>
+          )}
+        </button>
+        <ShowInDiff title={change.title} location={location} line={line} onShow={onShow} />
+      </div>
+      <div id={panel} className="logic__body" hidden={!open}>
+        {hasBefore ? (
+          <div className="logic__compare">
+            <div className="logic__side logic__side--before">
+              <h4 className="logic__label">Before</h4>
+              <p>
+                <RichText text={change.before!} />
+              </p>
+            </div>
+            <div className="logic__side logic__side--after">
+              <h4 className="logic__label">After</h4>
+              <p>
+                <RichText text={change.after} />
+              </p>
+            </div>
+          </div>
+        ) : (
+          <p className="logic__text">
+            <RichText text={change.after} />
           </p>
         )}
-        <LocationNote location={location} onShow={onShow} />
+        {why && (
+          <p className="logic__why">
+            <span className="logic__why-label">Why:</span> <RichText text={why} />
+          </p>
+        )}
       </div>
     </li>
   );
@@ -155,18 +214,23 @@ function LogicItem({
 export function LogicChanges({
   changes,
   locations,
+  lines,
   active,
   opened,
   changeType,
+  fileWhy,
   onToggle,
   onShow,
 }: {
   changes: Explained[];
   /** Per change; undefined while the diff loads, null when there is no diff. */
   locations: (Location | null | undefined)[];
+  /** Per change, the line it starts at when found (for assistive technology). */
+  lines: (number | null)[];
   active: number | null;
   opened: Set<number>;
   changeType: ChangeType | null;
+  fileWhy: string | null;
   onToggle: (i: number) => void;
   onShow: (i: number) => void;
 }) {
@@ -178,9 +242,11 @@ export function LogicChanges({
           change={change}
           i={i}
           location={locations[i]}
+          line={lines[i] ?? null}
           active={active === i}
           open={opened.has(i)}
           changeType={changeType}
+          fileWhy={fileWhy}
           onToggle={() => onToggle(i)}
           onShow={() => onShow(i)}
         />
@@ -189,22 +255,54 @@ export function LogicChanges({
   );
 }
 
+/** Logic changes that open on arrival: those that change behavior. The rest stay one line. */
+export function initiallyOpen(changes: Explained[]): Set<number> {
+  return new Set(changes.flatMap((change, i) => (change.significance === "behavior" ? [i] : [])));
+}
+
 // -------------------------------------------------------------------------------------------------
 // Files that work together
 // -------------------------------------------------------------------------------------------------
 
 /**
  * How a linked file relates to this run. Whether it changed comes from what ScribeRun observed
- * when the run was observed; otherwise only from the report, and it says so.
+ * when the run was observed.
  */
 function linkStatus(path: string, index: ReportIndex, observed: Map<string, ChangedFile> | null): string | null {
-  if (observed?.has(path)) return "Changed";
-  if (index.contextByPath.has(path)) return "Read but not changed";
-  if (observed) return "Not changed in this run";
-  return index.noteByPath.has(path) ? "Changed, per the report" : null;
+  if (observed?.has(path)) return null; // changed, like most of what is listed: nothing to add
+  if (index.contextByPath.has(path)) return "read, not changed";
+  if (observed) return "not changed in this run";
+  return null;
 }
 
-export function WorksWith({
+function RelatedRow({
+  path,
+  direction,
+  how,
+  status,
+  onOpen,
+}: {
+  path: string;
+  direction: "out" | "in";
+  how: string;
+  status: string | null;
+  onOpen: (path: string) => void;
+}) {
+  return (
+    <li className="related__row">
+      <span className="related__dir">{direction === "out" ? "Uses" : "Used by"}</span>
+      <button type="button" className="related__link" onClick={() => onOpen(path)} title={path}>
+        {path.split("/").pop()}
+      </button>
+      <span className="related__how">
+        <RichText text={how} />
+        {status && <span className="related__status"> ({status})</span>}
+      </span>
+    </li>
+  );
+}
+
+export function RelatedFiles({
   path,
   index,
   observed,
@@ -215,33 +313,30 @@ export function WorksWith({
   observed: Map<string, ChangedFile> | null;
   onOpen: (path: string) => void;
 }) {
+  const [all, setAll] = useState(false);
   const links = fileLinks(path, index);
   if (links.length === 0) return null;
+  const shown = all ? links : links.slice(0, RELATED_SHOWN);
   return (
-    <section className="works" aria-label="Works with">
-      <Disclosure summary={`Works with ${links.length === 1 ? "1 file" : `${links.length} files`}`}>
-        <ul className="works__list">
-          {links.map((link) => {
-            const status = linkStatus(link.path, index, observed);
-            return (
-              <li key={link.path}>
-                <button type="button" className="works__item" onClick={() => onOpen(link.path)}>
-                  <span className="works__path">
-                    <span className="works__dir" aria-hidden="true">
-                      {link.direction === "out" ? "→" : "←"}
-                    </span>
-                    <span className="sr-only">{link.direction === "out" ? "Uses " : "Used by "}</span>
-                    <PathText path={link.path} />
-                    {status && <span className="works__status">{status}</span>}
-                  </span>
-                  <span className="works__how">{link.how}</span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      </Disclosure>
-    </section>
+    <Part title="Related files">
+      <ul className="related" aria-label="Related files">
+        {shown.map((link) => (
+          <RelatedRow
+            key={link.path}
+            path={link.path}
+            direction={link.direction}
+            how={link.how}
+            status={linkStatus(link.path, index, observed)}
+            onOpen={onOpen}
+          />
+        ))}
+      </ul>
+      {links.length > RELATED_SHOWN && (
+        <button type="button" className="text-button explain__more" onClick={() => setAll(!all)}>
+          {all ? "Show fewer" : `Show ${links.length - RELATED_SHOWN} more`}
+        </button>
+      )}
+    </Part>
   );
 }
 
@@ -249,9 +344,9 @@ export function WorksWith({
 // The whole explanation
 // -------------------------------------------------------------------------------------------------
 
-const WHY_LABEL: Record<ChangeType, string> = {
+const WHY_TITLE: Record<ChangeType, string> = {
   added: "Why it was added",
-  modified: "Why it changed",
+  modified: "Why",
   deleted: "Why it was removed",
 };
 
@@ -260,12 +355,13 @@ export function FileExplain({
   file,
   index,
   observed,
-  items,
   changes,
   locations,
+  lines,
   active,
   opened,
   onToggle,
+  onAll,
   onShow,
   onOpen,
 }: {
@@ -273,52 +369,114 @@ export function FileExplain({
   file: ChangedFile | null;
   index: ReportIndex;
   observed: Map<string, ChangedFile> | null;
-  items: NumberedItem[];
   changes: Explained[];
   locations: (Location | null | undefined)[];
+  lines: (number | null)[];
   active: number | null;
   opened: Set<number>;
   onToggle: (i: number) => void;
+  /** Open (true) or close (false) every logic change. */
+  onAll: (open: boolean) => void;
   onShow: (i: number) => void;
   onOpen: (path: string) => void;
 }) {
   const note = index.noteByPath.get(path) ?? null;
+  // Like the diff's control: "Expand all" only once everything is closed.
+  const allClosed = changes.every((_, i) => !opened.has(i));
   const changeType = file?.change_type ?? null;
   const fromComponents = changes.length > 0 && changes[0].from === "component";
 
   return (
     <section className="explain" aria-label="Agent's explanation of this file">
-      <h3 className="explain__title">
-        The agent's explanation
-        {note?.significance && <span className="explain__kind"> · {SIGNIFICANCE_LABEL[note.significance]}</span>}
-      </h3>
-
-      <Checks items={items} note={note?.review ?? null} />
-
-      {note && <p className="explain__role">{note.role}</p>}
-      {note?.why && (
-        <p className="explain__why">
-          <span className="explain__label">{WHY_LABEL[changeType ?? "modified"]}</span> {note.why}
-        </p>
+      {note && (
+        <Part title={changeType === "deleted" ? "Was responsible for" : "Responsibility"}>
+          <Prose text={note.role} />
+        </Part>
       )}
-      {note?.change && changes.length === 0 && <p className="explain__why">{note.change}</p>}
-
+      {note?.change && (
+        <Part title="What changed">
+          <Prose text={note.change} list />
+        </Part>
+      )}
+      {note?.why && (
+        <Part title={WHY_TITLE[changeType ?? "modified"]}>
+          <Prose text={note.why} />
+        </Part>
+      )}
       {changes.length > 0 && (
-        <>
-          {fromComponents && <p className="explain__hint">Taken from the components this older report describes.</p>}
+        <Part
+          title="Logic changes"
+          action={
+            changes.length > 1 && (
+              <button type="button" className="text-button" onClick={() => onAll(allClosed)}>
+                {allClosed ? "Expand all" : "Collapse all"}
+              </button>
+            )
+          }
+        >
+          {fromComponents && <p className="explain__hint">From the components this older report describes.</p>}
           <LogicChanges
             changes={changes}
             locations={locations}
+            lines={lines}
             active={active}
             opened={opened}
             changeType={changeType}
+            fileWhy={note?.why ?? null}
             onToggle={onToggle}
             onShow={onShow}
           />
-        </>
+        </Part>
       )}
+      <RelatedFiles path={path} index={index} observed={observed} onOpen={onOpen} />
+    </section>
+  );
+}
 
-      <WorksWith path={path} index={index} observed={observed} onOpen={onOpen} />
+/** The explanation area of a file the report does not explain: said once, in the same place. */
+export function NoExplanation({ reason }: { reason: string }) {
+  return (
+    <section className="explain" aria-label="Agent's explanation of this file">
+      <p className="explain__hint explain__none">{reason}</p>
+    </section>
+  );
+}
+
+/** An unchanged file the agent listed as context: its role and why it matters, never its contents. */
+export function ContextExplain({
+  context,
+  index,
+  observed,
+  onOpen,
+}: {
+  context: ContextFile;
+  index: ReportIndex;
+  observed: Map<string, ChangedFile> | null;
+  onOpen: (path: string) => void;
+}) {
+  const users = index.linkedFrom.get(context.path) ?? [];
+  return (
+    <section className="explain" aria-label="Agent's explanation of this file">
+      <Part title="Responsibility">
+        <Prose text={context.role} />
+      </Part>
+      <Part title="Why it matters here">
+        <Prose text={context.relevance} />
+      </Part>
+      {users.length > 0 && (
+        <Part title="Related files">
+          <ul className="related" aria-label="Related files">
+            {users.map((user) => (
+              <RelatedRow key={user.path} path={user.path} direction="in" how={user.how} status={null} onOpen={onOpen} />
+            ))}
+          </ul>
+        </Part>
+      )}
+      <p className="explain__hint explain__note">
+        {observed ? "ScribeRun saw no change to this file, so there is no diff. " : ""}
+        This describes the file as Claude read it during the task. ScribeRun keeps no copy, and it may have changed
+        since.
+      </p>
     </section>
   );
 }
@@ -347,7 +505,7 @@ export function Comparisons({
           key={change.id}
           summary={
             <>
-              <span className="compare__kind">Before and after, across files</span> {change.title}
+              <span className="compare__kind">Before and after, across files:</span> {change.title}
             </>
           }
           defaultOpen={change.id === openChange}

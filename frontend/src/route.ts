@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 
 /** The two views of a run. */
-export const VIEWS = ["overview", "changes"] as const;
+export const VIEWS = ["overview", "files"] as const;
 export type View = (typeof VIEWS)[number];
 
 export interface Route {
@@ -15,10 +15,11 @@ const RUN_HASH = /^#\/runs\/([0-9a-fA-F-]{36})(?:\/([a-z]+))?\/?(?:\?(.*))?$/;
 const ROUTE_EVENT = "scriberun:route";
 
 /**
- * Views that used to exist, and where their links lead now: a behavior change opens in Changes
- * (its `change` parameter selects one of its files), test results are on the overview.
+ * Views that used to exist, and where their links lead now: Changes is now Files, a behavior
+ * change opens in Files (its `change` parameter selects one of its files), and test results are
+ * on the overview.
  */
-const FORMER_VIEWS: Record<string, View> = { behavior: "changes", verification: "overview" };
+const FORMER_VIEWS: Record<string, View> = { changes: "files", behavior: "files", verification: "overview" };
 
 /** `#/runs/<id>` (overview), `#/runs/<id>/<view>` and `#/runs/<id>/<view>?file=src/a.py`. */
 export function parseHash(hash: string): Route {

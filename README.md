@@ -90,9 +90,12 @@ To stop it, run `docker compose down`, adding `-v` to also delete the stored run
 
 Each prompt that changes code becomes a run. A run has two views:
 
-- **Overview:** the agent's summary, what to review first, next steps, test results and concerns.
-- **Changes:** the changed files, each with the agent's explanation above its diff. An
-  explanation links to the lines it describes when its code can be found in the diff.
+- **Overview:** the agent's summary and how many changed files it explains, what to review first,
+  next steps, test results and concerns.
+- **Files:** every changed file in a folder tree. Each file shows what it is responsible for, what
+  changed and why, then each logic change with how it worked before and after, and the files it
+  works with. "Show in diff" opens the lines a logic change describes when its
+  code can be found in the diff.
 
 Content recorded by ScribeRun is marked "Observed", and everything else comes from the agent's
 report. Only recorded results are shown in success or failure colours. A run without a report
@@ -100,7 +103,7 @@ still shows everything that was recorded, marked "Analysis unavailable".
 
 | Key | Action |
 | --- | --- |
-| `1` / `2` | Overview / Changes |
+| `1` / `2` | Overview / Files |
 | `j` / `k` | Next / previous file |
 | `r` | Next file to review first |
 | `n` | Next explained change in the diff |

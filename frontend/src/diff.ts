@@ -105,12 +105,14 @@ export type Location =
 const normalize = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** Changed lines matching `test`, grouped by hunk. */
-function matches(hunks: Hunk[], test: (text: string) => boolean): Map<number, number[]> {
+const isChanged = (line: DiffLine) => line.kind === "add" || line.kind === "del";
+
+/** Lines matching `test`, grouped by hunk: changed lines only, unless `anyLine`. */
+function matches(hunks: Hunk[], test: (text: string) => boolean, anyLine = false): Map<number, number[]> {
   const found = new Map<number, number[]>();
   hunks.forEach((hunk, h) =>
     hunk.lines.forEach((line, n) => {
-      if ((line.kind === "add" || line.kind === "del") && test(line.text)) {
+      if ((isChanged(line) || (anyLine && line.kind === "ctx")) && test(line.text)) {
         found.set(h, [...(found.get(h) ?? []), n]);
       }
     }),
@@ -120,43 +122,72 @@ function matches(hunks: Hunk[], test: (text: string) => boolean): Map<number, nu
 
 /**
  * Where an explanation's code is in the captured diff. Only exact text is used: snippets the
- * agent copied from changed lines first, then function or class names. A snippet or name that
- * appears in more than one section is ambiguous and is not used, so nothing is highlighted
- * unless the match is unique. No line number from the agent is ever involved.
+ * agent copied, matched against changed lines, then (when no snippet matches any changed line)
+ * against the unchanged lines the diff shows around them, which a diff can keep even when the
+ * agent moved the code; then function or class names. A snippet or name that appears in more
+ * than one section is ambiguous and is not used, so nothing is highlighted unless the match is
+ * unique. No line number from the agent is ever involved.
  */
 export function locate(hunks: Hunk[], anchors: string[], symbols: string[]): Location {
   let ambiguous = 0;
   const lines = new Set<string>();
   const found = new Set<number>();
 
-  for (const anchor of anchors) {
-    const needle = normalize(anchor);
-    if (needle.length < 3) continue;
-    const hits = matches(hunks, (text) => normalize(text).includes(needle));
-    if (hits.size > 1) ambiguous = Math.max(ambiguous, hits.size);
-    if (hits.size !== 1) continue;
-    const [[h, ns]] = [...hits];
-    found.add(h);
-    ns.forEach((n) => lines.add(lineKey(h, n)));
+  for (const anyLine of [false, true]) {
+    let seen = false;
+    for (const anchor of anchors) {
+      const needle = normalize(anchor);
+      if (needle.length < 3) continue;
+      const hits = matches(hunks, (text) => normalize(text).includes(needle), anyLine);
+      if (hits.size > 0) seen = true;
+      if (hits.size > 1) ambiguous = Math.max(ambiguous, hits.size);
+      if (hits.size !== 1) continue;
+      const [[h, ns]] = [...hits];
+      found.add(h);
+      ns.forEach((n) => lines.add(lineKey(h, n)));
+    }
+    if (found.size > 0) return { status: "found", by: "snippet", hunks: [...found].sort((a, b) => a - b), lines };
+    // A snippet that matched changed lines, even ambiguously, is not looked for elsewhere.
+    if (seen) break;
   }
-  if (found.size > 0) return { status: "found", by: "snippet", hunks: [...found].sort((a, b) => a - b), lines };
 
-  for (const symbol of symbols) {
-    const name = symbol.trim().split(/[.(\s]/).filter(Boolean).pop();
-    if (!name || name.length < 3) continue;
-    const word = new RegExp(`(^|[^A-Za-z0-9_$])${escapeRegExp(name)}($|[^A-Za-z0-9_$])`);
-    const hits = matches(hunks, (text) => word.test(text));
-    hunks.forEach((hunk, h) => {
-      if (!hits.has(h) && word.test(hunk.context)) hits.set(h, []);
-    });
-    if (hits.size > 1) ambiguous = Math.max(ambiguous, hits.size);
-    if (hits.size !== 1) continue;
-    const [[h, ns]] = [...hits];
-    found.add(h);
-    // A name inside the section header points at the whole section: mark its changed lines.
-    const marked = ns.length > 0 ? ns : hunks[h].lines.flatMap((l, n) => (l.kind === "add" || l.kind === "del" ? [n] : []));
-    marked.forEach((n) => lines.add(lineKey(h, n)));
+  // Names the same way: changed lines and section headers first, then unchanged lines.
+  for (const anyLine of [false, true]) {
+    let seen = false;
+    for (const symbol of symbols) {
+      const name = symbol.trim().split(/[.(\s]/).filter(Boolean).pop();
+      if (!name || name.length < 3) continue;
+      const word = new RegExp(`(^|[^A-Za-z0-9_$])${escapeRegExp(name)}($|[^A-Za-z0-9_$])`);
+      const hits = matches(hunks, (text) => word.test(text), anyLine);
+      hunks.forEach((hunk, h) => {
+        if (!hits.has(h) && word.test(hunk.context)) hits.set(h, []);
+      });
+      if (hits.size > 0) seen = true;
+      if (hits.size > 1) ambiguous = Math.max(ambiguous, hits.size);
+      if (hits.size !== 1) continue;
+      const [[h, ns]] = [...hits];
+      found.add(h);
+      // A name inside the section header points at the whole section: mark its changed lines.
+      const marked = ns.length > 0 ? ns : hunks[h].lines.flatMap((l, n) => (isChanged(l) ? [n] : []));
+      marked.forEach((n) => lines.add(lineKey(h, n)));
+    }
+    if (found.size > 0) return { status: "found", by: "name", hunks: [...found].sort((a, b) => a - b), lines };
+    if (seen) break;
   }
-  if (found.size > 0) return { status: "found", by: "name", hunks: [...found].sort((a, b) => a - b), lines };
   return ambiguous > 0 ? { status: "ambiguous", sections: ambiguous } : { status: "none" };
+}
+
+/**
+ * The line number a found change starts at, for a reference such as "Line 26": the first matched
+ * line in diff order, numbered in the new file (the old one for a removed line). Null when the
+ * change was not found in exactly one place.
+ */
+export function startLine(hunks: Hunk[], location: Location | null | undefined): number | null {
+  if (location?.status !== "found") return null;
+  const first = [...location.lines]
+    .map((key) => key.split(":").map(Number) as [number, number])
+    .sort(([ah, an], [bh, bn]) => ah - bh || an - bn)[0];
+  if (!first) return null;
+  const line = hunks[first[0]]?.lines[first[1]];
+  return line ? (line.newNo ?? line.oldNo) : null;
 }

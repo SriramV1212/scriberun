@@ -96,7 +96,7 @@ async function openRun(run: RunDetail = detail) {
 }
 
 /** Switch view through the sidebar, as a reader would. */
-async function openView(name: "Overview" | "Changes") {
+async function openView(name: "Overview" | "Files") {
   const tabs = screen.getByRole("navigation", { name: "Run views" });
   await userEvent.click(within(tabs).getByRole("link", { name: new RegExp(`^${name}`) }));
   await waitFor(() => expect(within(tabs).getByRole("link", { name: new RegExp(`^${name}`) })).toHaveAttribute("aria-current", "page"));
@@ -181,7 +181,7 @@ describe("run page for a report-only run", () => {
     await openRun();
     const tabs = screen.getByRole("navigation", { name: "Run views" });
     const links = within(tabs).getAllByRole("link");
-    expect(links.map((a) => a.getAttribute("href"))).toEqual([`#/runs/${RUN_ID}`, `#/runs/${RUN_ID}/changes`]);
+    expect(links.map((a) => a.getAttribute("href"))).toEqual([`#/runs/${RUN_ID}`, `#/runs/${RUN_ID}/files`]);
     expect(links[0]).toHaveAttribute("aria-current", "page");
   });
 
@@ -341,7 +341,7 @@ describe("an older report's before and after, on the overview", () => {
 describe("changes of a report-only run", () => {
   it("lists the files the older report names, explained by their components", async () => {
     await openRun();
-    await openView("Changes");
+    await openView("Files");
     const explorer = screen.getByRole("navigation", { name: "Changed files" });
     expect(within(explorer).getByRole("button", { name: /greeter\.py/ })).toHaveTextContent("No change observed");
     const pane = screen.getByRole("article", { name: "File greeter.py" });
@@ -350,13 +350,13 @@ describe("changes of a report-only run", () => {
     // The changed component stands in for a logic change; the unchanged module does not.
     const changes = within(pane).getByRole("list", { name: "Logic changes" });
     expect(within(changes).queryByText("greeter")).toBeNull();
-    // Each change is one line until opened; without a diff there is nothing to link to.
+    // A change to behavior is open on arrival; without a diff there is no line to link to.
     const row = within(changes).getByRole("button", { name: /greet/ });
-    expect(row).toHaveAttribute("aria-expanded", "false");
-    expect(within(changes).getByText("Validates that the name is non-empty.")).not.toBeVisible();
-    await userEvent.click(row);
+    expect(row).toHaveAttribute("aria-expanded", "true");
     expect(within(changes).getByText("Validates that the name is non-empty.")).toBeVisible();
-    expect(within(changes).getByText("No diff to link to.")).toBeVisible();
+    expect(within(changes).queryByRole("button", { name: /Show line|Show in/ })).toBeNull();
+    await userEvent.click(row);
+    expect(within(changes).getByText("Validates that the name is non-empty.")).not.toBeVisible();
   });
 });
 
@@ -380,7 +380,7 @@ describe("run without a report", () => {
   it("explains the gap in both views instead of leaving it blank", async () => {
     await openMissing();
     expect(screen.getByText(/No activity was observed for this run/)).toBeInTheDocument();
-    await openView("Changes");
+    await openView("Files");
     expect(screen.getByText(/did not observe this run/)).toBeInTheDocument();
   });
 });

@@ -3,6 +3,7 @@ import {
   alignSteps,
   changesForPath,
   comparisonsOf,
+  explanationCoverage,
   explainedChanges,
   fileEntries,
   fileLinks,
@@ -332,5 +333,19 @@ describe("interactions", () => {
     expect(pathsForChange(index, report.behavior_changes[0])).toEqual(["x.ts", "App.tsx", "page.tsx", "Shell.tsx"]);
     expect(index.changesByNode.get("shell")?.map((c) => c.id)).toEqual(["change-1"]);
     expect(changesForPath(index, "App.tsx").map((c) => c.id)).toEqual(["change-1"]);
+  });
+});
+
+describe("explanationCoverage", () => {
+  it("counts observed files that have a note, by path only", () => {
+    const report = reportOf(ID, { file_notes: [noteOf("a.py"), noteOf("b.py"), noteOf("not-observed.py")] });
+    const files = [file("a.py"), file("b.py"), file("c.py")];
+    expect(explanationCoverage(report, files)).toEqual({ explained: 2, total: 3 });
+  });
+
+  it("has nothing to compare without a report or observed files", () => {
+    expect(explanationCoverage(null, [file("a.py")])).toBeNull();
+    expect(explanationCoverage(reportOf(ID), [])).toBeNull();
+    expect(explanationCoverage(reportOf(ID), null)).toBeNull();
   });
 });

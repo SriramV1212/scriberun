@@ -40,6 +40,9 @@ from pydantic import (
 from pydantic.json_schema import SkipJsonSchema
 
 SCHEMA_VERSION = 3
+# One note per changed file. Hooks capture at most 500 changed files per run; reports that large
+# give mechanical files a one-line note, and say in a limitation if any still do not fit.
+MAX_FILE_NOTES = 300
 
 # Identifiers are short slugs so the UI can use them as stable keys and diagram node names.
 _SLUG_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
@@ -151,7 +154,12 @@ class FileNote(_Strict):
     """What one changed file is for. The observed diff comes from ScribeRun, not from here."""
 
     path: RepoPath = Field(description="Repository-relative path of a file you changed.")
-    role: Step = Field(description="Responsibility (for a deleted file: what it was for).")
+    role: Step = Field(
+        description=(
+            "What the file does, what it contains and its role in the application; specific, "
+            "never its name restated (for a deleted file: what it was for)."
+        )
+    )
     change: Step | None = Field(
         default=None, description="What you changed in it during this task, in one short line."
     )
@@ -444,8 +452,11 @@ class RunReport(_Strict):
     review_guide: ReviewGuide = Field(default_factory=ReviewGuide)
     file_notes: list[FileNote] = Field(
         default_factory=list,
-        max_length=60,
-        description="One entry per file you changed that is worth explaining.",
+        max_length=MAX_FILE_NOTES,
+        description=(
+            "One entry for every changed file, whatever its significance. Depth follows "
+            "significance: tests, docs, styling and mechanical edits get a short role and change."
+        ),
     )
     invariants: list[Note] = Field(
         default_factory=list,
