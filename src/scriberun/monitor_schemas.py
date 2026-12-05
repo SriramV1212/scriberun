@@ -183,6 +183,14 @@ class ReportCost(_Strict):
     message_output_tokens: int = _TOKENS
 
 
+class LookupCost(_Strict):
+    """What the get_run_changes answers added to Claude's context, estimated from their size."""
+
+    calls: int = Field(ge=1, le=10_000)
+    result_chars: int = _TOKENS
+    estimated_tokens: int = _TOKENS
+
+
 class RunUsage(_Strict):
     """Token usage of one prompt, measured from the local transcript (numbers only)."""
 
@@ -195,5 +203,6 @@ class RunUsage(_Strict):
         default_factory=list, max_length=5
     )
     report: ReportCost | None = None
+    lookups: LookupCost | None = None
 
     check_models = field_validator("models")(lambda v: [_no_nul(m) or "" for m in v])
