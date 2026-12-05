@@ -7,11 +7,10 @@
  * labelled so for assistive technology; the diff below is what ScribeRun observed.
  */
 import { useState, type ReactNode } from "react";
-import { BehaviorComparison } from "./Comparison";
 import type { Location } from "./diff";
-import { changesForPath, fileLinks, type Explained, type ReportIndex, type ReviewPriority } from "./report";
-import { Disclosure } from "./ui";
-import type { ChangedFile, ChangeType, ContextFile, RunDetail } from "./types";
+import { fileLinks, operationsForPath, type Explained, type ReportIndex, type ReviewPriority } from "./report";
+import { runHref, useLinkHandler } from "./route";
+import type { ChangedFile, ChangeType, ContextFile } from "./types";
 
 /** A review priority with its number on the overview. */
 export interface NumberedItem {
@@ -481,38 +480,28 @@ export function ContextExplain({
   );
 }
 
-/**
- * Before/after comparisons that span files and include this one, closed unless asked for. They
- * need the full width (a diagram has one column per component).
- */
-export function Comparisons({
-  run,
-  path,
-  index,
-  openChange,
-}: {
-  run: RunDetail;
-  path: string;
-  index: ReportIndex;
-  openChange: string | null;
-}) {
-  const comparisons = changesForPath(index, path);
-  if (comparisons.length === 0) return null;
+/** The affected operations this file takes part in, each opening in Review. */
+export function FileOperations({ runId, path, index }: { runId: string; path: string; index: ReportIndex }) {
+  const onLink = useLinkHandler();
+  const operations = operationsForPath(index, path);
+  if (operations.length === 0) return null;
   return (
-    <section className="compare" aria-label="Behavior across files">
-      {comparisons.map((change) => (
-        <Disclosure
-          key={change.id}
-          summary={
-            <>
-              <span className="compare__kind">Before and after, across files:</span> {change.title}
-            </>
-          }
-          defaultOpen={change.id === openChange}
-        >
-          <BehaviorComparison run={run} change={change} index={index} />
-        </Disclosure>
-      ))}
+    <section className="explain explain--ops" aria-label="Operations">
+      <Part title={operations.length === 1 ? "Operation" : "Operations"}>
+        <ul className="file-ops">
+          {operations.map((op) => (
+            <li key={op.id}>
+              <a href={runHref(runId, "review", { op: op.id })} onClick={onLink}>
+                {op.title}
+              </a>
+              <span className="file-ops__summary">
+                {" "}
+                <RichText text={op.summary} />
+              </span>
+            </li>
+          ))}
+        </ul>
+      </Part>
     </section>
   );
 }

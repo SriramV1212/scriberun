@@ -96,7 +96,7 @@ async function openRun(run: RunDetail = detail) {
 }
 
 /** Switch view through the sidebar, as a reader would. */
-async function openView(name: "Overview" | "Files") {
+async function openView(name: "Overview" | "Review" | "Files") {
   const tabs = screen.getByRole("navigation", { name: "Run views" });
   await userEvent.click(within(tabs).getByRole("link", { name: new RegExp(`^${name}`) }));
   await waitFor(() => expect(within(tabs).getByRole("link", { name: new RegExp(`^${name}`) })).toHaveAttribute("aria-current", "page"));
@@ -177,11 +177,15 @@ describe("run page for a report-only run", () => {
     await waitFor(() => expect(window.location.hash).toBe(`#/runs/${RUN_ID}`));
   });
 
-  it("offers two views as links, with the overview current", async () => {
+  it("offers three views as links, with the overview current", async () => {
     await openRun();
     const tabs = screen.getByRole("navigation", { name: "Run views" });
     const links = within(tabs).getAllByRole("link");
-    expect(links.map((a) => a.getAttribute("href"))).toEqual([`#/runs/${RUN_ID}`, `#/runs/${RUN_ID}/files`]);
+    expect(links.map((a) => a.getAttribute("href"))).toEqual([
+      `#/runs/${RUN_ID}`,
+      `#/runs/${RUN_ID}/review`,
+      `#/runs/${RUN_ID}/files`,
+    ]);
     expect(links[0]).toHaveAttribute("aria-current", "page");
   });
 
@@ -273,14 +277,21 @@ describe("run page for a report-only run", () => {
   });
 });
 
-describe("an older report's before and after, on the overview", () => {
-  // This change names no file, so it cannot sit next to one in Changes.
+describe("an older report's behavior change, as an operation in Review", () => {
   async function openComparison(run: RunDetail = detail) {
     await openRun(run);
-    const region = screen.getByRole("region", { name: "Before and after" });
-    await userEvent.click(within(region).getByRole("button", { name: "Empty names are rejected" }));
-    return region;
+    await openView("Review");
+    expect(screen.getByRole("heading", { level: 2, name: "Empty names are rejected" })).toBeInTheDocument();
+    return screen.getByRole("region", { name: "Before and after" });
   }
+
+  it("lists the operation on the overview, linking to it in Review", async () => {
+    await openRun();
+    const operations = screen.getByRole("region", { name: "Affected operations" });
+    const link = within(operations).getByRole("link", { name: "Empty names are rejected" });
+    expect(link).toHaveAttribute("href", `#/runs/${RUN_ID}/review?op=change-1`);
+    expect(operations).toHaveTextContent("greet() raises ValueError.");
+  });
 
   it("renders before and after side by side with uncertainty called out", async () => {
     const region = await openComparison();
@@ -289,20 +300,21 @@ describe("an older report's before and after, on the overview", () => {
     expect(before).toHaveTextContent("returned 'Hello, !'");
     expect(after).toHaveTextContent("checks the name");
     expect(after).toHaveTextContent("raises ValueError");
-    expect(within(region).getByText("Uncertainty")).toBeInTheDocument();
-    expect(within(region).getByText("Callers outside greeter.py were not inspected.")).toBeInTheDocument();
+    expect(screen.getByText("Uncertain")).toBeInTheDocument();
+    expect(screen.getByText("Callers outside greeter.py were not inspected.")).toBeInTheDocument();
   });
 
-  it("marks steps as unchanged, only before or new, and can hide the unchanged ones", async () => {
+  it("marks only what differs (only before or new) and can hide the unchanged steps", async () => {
     const run = structuredClone(detail);
     run.report!.behavior_changes[0].before_steps = ["read the name", "return greeting"];
     run.report!.behavior_changes[0].after_steps = ["read the name", "reject empty names", "Return greeting."];
     const region = await openComparison(run);
     const before = within(region).getByRole("heading", { name: "Before" }).parentElement!;
     const after = within(region).getByRole("heading", { name: "After" }).parentElement!;
-    expect(within(before).getAllByText("Unchanged")).toHaveLength(2);
+    // Unchanged steps carry no word; only a difference is labelled.
+    expect(within(before).queryByText("Unchanged")).toBeNull();
     expect(within(after).getByText("reject empty names").closest("li")).toHaveTextContent("New");
-    expect(within(after).getByText("Return greeting.").closest("li")).toHaveTextContent("Unchanged");
+    expect(within(after).getByText("Return greeting.").closest("li")).toHaveTextContent(/^\d?Return greeting\.$/);
 
     await userEvent.click(within(region).getByRole("checkbox", { name: /Show only what differs/ }));
     expect(within(after).queryByText("read the name")).toBeNull();
@@ -323,18 +335,16 @@ describe("an older report's before and after, on the overview", () => {
     expect(inAfter).not.toHaveClass("step--active");
   });
 
-  it("shows missing before-steps as unknown rather than inventing them", async () => {
+  it("shows missing before-steps as not reported rather than inventing them", async () => {
     const noBefore = structuredClone(detail);
     noBefore.report!.behavior_changes[0].before_steps = [];
     const region = await openComparison(noBefore);
-    expect(within(region).getByText("Unknown — not reported.")).toBeInTheDocument();
+    expect(within(region).getByText("Not reported: how this worked before is unknown.")).toBeInTheDocument();
   });
 
-  it("leaves out the section when every change names a file", async () => {
-    const run = structuredClone(detail);
-    run.report!.behavior_changes[0].paths = ["greeter.py"];
-    await openRun(run);
-    expect(screen.queryByRole("region", { name: "Before and after" })).toBeNull();
+  it("draws no diagram for a change reported without calls between components", async () => {
+    await openComparison();
+    expect(screen.queryByRole("region", { name: "Flow" })).toBeNull();
   });
 });
 
@@ -377,9 +387,11 @@ describe("run without a report", () => {
     expect(screen.getByLabelText("Run status")).toHaveTextContent("Analysis unavailable");
   });
 
-  it("explains the gap in both views instead of leaving it blank", async () => {
+  it("explains the gap in every view instead of leaving it blank", async () => {
     await openMissing();
     expect(screen.getByText(/No activity was observed for this run/)).toBeInTheDocument();
+    await openView("Review");
+    expect(screen.getByText(/so there are no operations to review/)).toBeInTheDocument();
     await openView("Files");
     expect(screen.getByText(/did not observe this run/)).toBeInTheDocument();
   });

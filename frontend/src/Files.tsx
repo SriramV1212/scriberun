@@ -22,7 +22,7 @@ import { createPortal } from "react-dom";
 import { fetchFileDiff } from "./api";
 import { lineKey, locate, parseDiff, splitRows, startLine, type Hunk, type Location } from "./diff";
 import {
-  Comparisons,
+  FileOperations,
   ContextExplain,
   FileExplain,
   initiallyOpen,
@@ -36,7 +36,7 @@ import {
   fileEntries,
   groupEntries,
   hasGroups,
-  pathsForChange,
+  pathsForOperation,
   pathsOfNode,
   reportedPaths,
   reviewPriorities,
@@ -498,7 +498,7 @@ function FileDetail({
   layout,
   onLayout,
   onOpen,
-  openChange,
+  openLogic,
 }: {
   run: RunDetail;
   entry: FileEntry;
@@ -508,7 +508,8 @@ function FileDetail({
   layout: DiffLayout;
   onLayout: (layout: DiffLayout) => void;
   onOpen: (path: string) => void;
-  openChange: string | null;
+  /** A logic change a link asked for (its index in the file's note): opened and shown in the diff. */
+  openLogic: number | null;
 }) {
   const { file, note } = entry;
   const article = useRef<HTMLElement>(null);
@@ -578,6 +579,19 @@ function FileDetail({
     open(i);
     requestAnimationFrame(() => document.getElementById(`logic-${i}`)?.scrollIntoView?.({ block: "center" }));
   };
+  // A link from Review names one logic change: open it once its place in the diff is known, and
+  // show its lines if they can be found (otherwise its card says why, and nothing is highlighted).
+  const requested = useRef(openLogic);
+  useEffect(() => {
+    const i = requested.current;
+    if (i === null || i < 0 || i >= changes.length || changes[i].from !== "file") return;
+    if (locations[i] === undefined) return; // the diff is still loading
+    requested.current = null;
+    open(i);
+    if (!showInDiff(i)) {
+      requestAnimationFrame(() => document.getElementById(`logic-${i}`)?.scrollIntoView?.({ block: "center" }));
+    }
+  }, [locations, changes]);
   const linked = locations.flatMap((location, i) => (location?.status === "found" ? [i] : []));
   useHotkeys({
     n: () => {
@@ -675,7 +689,7 @@ function FileDetail({
         run.report && <NoExplanation reason="The agent's report does not explain this file." />
       )}
 
-      <Comparisons run={run} path={entry.path} index={index} openChange={openChange} />
+      <FileOperations runId={run.run_id} path={entry.path} index={index} />
 
       <section className="file__diff" aria-label="Observed diff">
         <div className="diff-bar">
@@ -742,13 +756,13 @@ function emptyMessage(run: RunDetail): string {
 }
 
 /**
- * The file an older link meant: one of a component's (`node`) or a behavior change's (`change`)
+ * The file an older link meant: one of a component's (`node`) or an operation's (`change`)
  * files, preferring one ScribeRun saw change, since that one has a diff to show.
  */
 function legacyPath(route: Route, index: ReportIndex, observed: Map<string, ChangedFile> | null): string | undefined {
   const node = route.params.node ? index.nodeById.get(route.params.node) : undefined;
-  const change = route.params.change ? index.changesById.get(route.params.change) : undefined;
-  const paths = node ? pathsOfNode(node) : change ? pathsForChange(index, change) : [];
+  const op = route.params.change ? index.operationById.get(route.params.change) : undefined;
+  const paths = node ? pathsOfNode(node) : op ? pathsForOperation(index, op) : [];
   return paths.find((path) => observed?.has(path)) ?? paths[0];
 }
 
@@ -1023,7 +1037,7 @@ export function Files({
               layout={layout}
               onLayout={setLayout}
               onOpen={selectFile}
-              openChange={route.params.change ?? null}
+              openLogic={route.params.logic && Number(route.params.logic) >= 1 ? Number(route.params.logic) - 1 : null}
             />
           ) : (
             <p className="file__note">{emptyMessage(run)}</p>

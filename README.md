@@ -88,10 +88,18 @@ To stop it, run `docker compose down`, adding `-v` to also delete the stored run
 
 ## Reviewing a run
 
-Each prompt that changes code becomes a run. A run has two views:
+Each prompt that changes code becomes a run. A run has three views:
 
-- **Overview:** the agent's summary and how many changed files it explains, what to review first,
-  next steps, test results and concerns.
+- **Overview:** the agent's summary and how many changed files it explains, the affected
+  operations, the system impact (each linked to its operation, component or file), what to review
+  first, next steps, test results and concerns.
+- **Review:** one affected operation at a time: what changed and why, then the flow between
+  components as a diagram, with each step numbered on its arrow. New steps, steps that only
+  happened before and failure paths are marked, and Before or After shows only that side.
+  Choosing a component shows its responsibility, its logic changes (each opening in Files at its
+  lines in the diff) and its files; choosing a step shows the data passed and when it happens.
+  The diagram is the agent's reading of the source code, not a recorded trace. A simple change gets
+  a short before and after comparison instead of a diagram.
 - **Files:** every changed file in a folder tree. Each file shows what it is responsible for, what
   changed and why, then each logic change with how it worked before and after, and the files it
   works with. "Show in diff" opens the lines a logic change describes when its
@@ -103,12 +111,13 @@ still shows everything that was recorded, marked "Analysis unavailable".
 
 | Key | Action |
 | --- | --- |
-| `1` / `2` | Overview / Files |
-| `j` / `k` | Next / previous file |
+| `1` / `2` / `3` | Overview / Review / Files |
+| `j` / `k` | Next / previous file or operation |
 | `r` | Next file to review first |
 | `n` | Next explained change in the diff |
 | `s` | Side-by-side or inline diff |
 | `/` | Filter files |
+| `Esc` | Clear the selection in a flow |
 | `?` | All shortcuts |
 
 The agent's report is described in [docs/report-format.md](docs/report-format.md).

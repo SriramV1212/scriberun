@@ -1,7 +1,8 @@
 /**
- * The run workspace: a header that says what the run is and how it ended, and two views listed
- * in the sidebar: Overview and Files. Run data, changed files and activity are loaded once here
- * and shared, so the views can link to each other without refetching.
+ * The run workspace: a header that says what the run is and how it ended, and three views listed
+ * in the sidebar: Overview, Review (the affected operations) and Files. Run data, changed files
+ * and activity are loaded once here and shared, so the views can link to each other without
+ * refetching.
  */
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -10,6 +11,7 @@ import { Files } from "./Files";
 import { formatAbsolute, formatRelative, stateLabel, stateNote, statusLabel, titleFromSummary } from "./format";
 import { useDocumentTitle, useHotkeys, usePolling } from "./hooks";
 import { Overview } from "./Overview";
+import { Review } from "./Review";
 import { indexReport, observedChecks } from "./report";
 import { navigate, runHref, useLinkHandler, VIEWS, type Route, type View } from "./route";
 import { SidebarSlot } from "./Shell";
@@ -21,6 +23,7 @@ const NO_EVENTS: EventList = { events: [], total: 0 };
 
 const VIEW_LABELS: Record<View, string> = {
   overview: "Overview",
+  review: "Review",
   files: "Files",
 };
 
@@ -73,7 +76,7 @@ function RunStatus({ run }: { run: RunDetail }) {
 
 /**
  * The views, placed in the sidebar. The marker slides to the current view. Below them is a place
- * for the Files list (`onFiles`), so the files sit where the navigation already is.
+ * for the view's own list (`onFiles`): the files in Files, the operations in Review.
  */
 function ViewNav({
   runId,
@@ -141,7 +144,8 @@ function Workspace({ run, route, title }: { run: RunDetail; route: Route; title:
 
   useHotkeys({
     "1": () => navigate(runHref(run.run_id, "overview")),
-    "2": () => navigate(runHref(run.run_id, "files")),
+    "2": () => navigate(runHref(run.run_id, "review")),
+    "3": () => navigate(runHref(run.run_id, "files")),
   });
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -149,6 +153,7 @@ function Workspace({ run, route, title }: { run: RunDetail; route: Route; title:
 
   const failedTests = observedChecks(events.data?.events ?? []).failedTests;
   const counts: Partial<Record<View, number>> = {
+    review: run.report ? index.operations.length : undefined,
     files: observed ? run.files_changed : undefined,
   };
   const fileList = files.data?.files ?? [];
@@ -162,8 +167,8 @@ function Workspace({ run, route, title }: { run: RunDetail; route: Route; title:
         <h1 className="page-title run-head__title">{title}</h1>
         <p className="run-head__meta" aria-label="Run status">
           <RunStatus run={run} />
-          {/* On Files the repository is already established; the overview keeps it. */}
-          {view !== "files" && <span>{run.repository.name}</span>}
+          {/* On Files and Review the repository is already established; the overview keeps it. */}
+          {view === "overview" && <span>{run.repository.name}</span>}
           {observed ? (
             <span>
               <a href={runHref(run.run_id, "files")} onClick={onLink}>
@@ -196,6 +201,9 @@ function Workspace({ run, route, title }: { run: RunDetail; route: Route; title:
         )}
         {view === "files" && (
           <Files run={run} list={files.data} error={files.error} index={index} route={route} sidebar={filesSlot} />
+        )}
+        {view === "review" && (
+          <Review run={run} index={index} files={files.data?.files ?? null} route={route} sidebar={filesSlot} />
         )}
       </div>
     </>

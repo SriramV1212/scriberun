@@ -1,3 +1,5 @@
+import type { ImpactCategory, NodeStatus } from "./types";
+
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
@@ -106,6 +108,30 @@ export function stateNote(state: string, stopReason: string | null): string {
 
 export const CHANGE_LABELS = { added: "Added", modified: "Modified", deleted: "Deleted" } as const;
 export const CHANGE_LETTERS = { added: "A", modified: "M", deleted: "D" } as const;
+
+/** System impact categories (report schema 3), as a reader names them. */
+export const IMPACT_LABELS: Record<ImpactCategory, string> = {
+  business_logic: "Business logic",
+  api: "API",
+  security: "Security",
+  auth: "Authentication",
+  data: "Data",
+  reliability: "Reliability",
+  concurrency: "Concurrency",
+  caching: "Caching",
+  performance: "Performance",
+  observability: "Observability",
+  configuration: "Configuration",
+  architecture: "Architecture",
+};
+
+/** A component's status in this run, as the agent reported it. */
+export const NODE_STATUS_LABELS: Record<NodeStatus, string> = {
+  added: "New",
+  changed: "Changed",
+  removed: "Removed",
+  unchanged: "Unchanged",
+};
 
 /** Why a changed file has no diff, or null when it has (or may have) one. */
 export function noDiffReason(content: string): string | null {

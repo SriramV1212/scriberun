@@ -112,7 +112,7 @@ function standardRoutes(detail: RunDetail = detailOf(), extra: Record<string, Ro
 }
 
 /** "behavior" and "verification" are the former views, kept to test that old links still work. */
-type ViewName = "overview" | "files" | "behavior" | "verification";
+type ViewName = "overview" | "review" | "files" | "behavior" | "verification";
 
 /** Open a run directly on a view (every view has its own link). */
 async function openRun(routes: Record<string, RouteValue> = standardRoutes(), view: ViewName = "overview", query = "") {
@@ -227,9 +227,11 @@ describe("workspace shell", () => {
   it("switches views from the keyboard and from the sidebar", async () => {
     await openRun();
     await userEvent.keyboard("2");
+    await waitFor(() => expect(window.location.hash).toBe(`#/runs/${RUN_ID}/review`));
+    await userEvent.keyboard("3");
     await waitFor(() => expect(window.location.hash).toBe(`#/runs/${RUN_ID}/files`));
     expect(await screen.findByRole("navigation", { name: "Changed files" })).toBeInTheDocument();
-    await userEvent.keyboard("3"); // no third view any more
+    await userEvent.keyboard("4"); // no fourth view
     expect(window.location.hash).toBe(`#/runs/${RUN_ID}/files`);
     await userEvent.click(tab("Overview"));
     await waitFor(() => expect(window.location.hash).toBe(`#/runs/${RUN_ID}`));
@@ -248,7 +250,8 @@ describe("workspace shell", () => {
     expect(screen.queryByRole("dialog", { name: "Keyboard shortcuts" })).toBeNull();
     await userEvent.keyboard("?");
     const dialog = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
-    expect(dialog).toHaveTextContent("Overview, Files");
+    expect(dialog).toHaveTextContent("Overview, Review, Files");
+    expect(dialog).toHaveTextContent("Clear the selection in a flow");
     expect(dialog).toHaveTextContent("Show the next explained change in the diff");
     expect(dialog).toHaveTextContent("Side-by-side or inline diff");
     await userEvent.keyboard("{Escape}");
@@ -770,6 +773,22 @@ describe("files view with the agent's explanations", () => {
     expect(within(explanation()).getByRole("region", { name: "Was responsible for" })).toHaveTextContent("Old formatter.");
   });
 
+  it("opens the logic change a link names and shows its lines in the diff", async () => {
+    await openRun(standardRoutes(run), "files", "?file=greeter.py&logic=2");
+    const diff = await linkedDiff();
+    await waitFor(() => expect(activeTitles()).toEqual(["A trailing line is added"]));
+    expect(toggleOf("A trailing line is added")).toHaveAttribute("aria-expanded", "true");
+    expect(focused(diff)).toHaveLength(1);
+    expect(focused(diff)[0]).toContain("more");
+  });
+
+  it("opens a linked logic change it cannot place, and highlights nothing", async () => {
+    await openRun(standardRoutes(run), "files", "?file=greeter.py&logic=3");
+    const diff = await linkedDiff();
+    await waitFor(() => expect(toggleOf("Something the diff does not contain")).toHaveAttribute("aria-expanded", "true"));
+    expect(focused(diff)).toEqual([]);
+  });
+
   it("highlights exactly the lines an explanation's snippet matches, and only when asked", async () => {
     await openRun(standardRoutes(run), "files", "?file=greeter.py");
     const diff = await linkedDiff();
@@ -938,96 +957,348 @@ describe("files view with the agent's explanations", () => {
   });
 });
 
-describe("before and after across files", () => {
+describe("review: affected operations and their flow", () => {
+  // Report schema 3: an operation with a flow across files, a brief one, impacts linking both.
   const run = reported({
-    schema_version: 2,
+    schema_version: 3,
     nodes: [
-      nodeOf("cli", { name: "main", paths: ["cli.py"] }),
-      nodeOf("greet", { name: "greet", paths: ["greeter.py"] }),
-      nodeOf("check", { name: "check_name", paths: ["greeter.py"] }),
-    ],
-    behavior_changes: [
-      changeOf("change-1", {
-        title: "Empty names are rejected",
-        interactions: [
-          { source: "cli", target: "greet", action: "calls greet(name)", phase: "both" },
-          { source: "greet", target: "greet", action: "formats the name unchecked", phase: "before" },
-          { source: "greet", target: "check", action: "passes the name", phase: "after" },
-          { source: "check", target: "greet", action: "raises ValueError", phase: "after" },
-        ],
+      nodeOf("cli", { name: "main", paths: ["cli.py"], status: "unchanged", behavior_change: "unchanged" }),
+      nodeOf("greet", {
+        name: "greet",
+        paths: ["greeter.py"],
+        symbol: "greet",
+        status: "changed",
+        responsibility: "Builds the greeting for a name.",
+        behavior_change: "Checks the name before formatting it.",
+        relations: [{ target: "check", label: "calls" }],
       }),
-      changeOf("change-2", { title: "Steps only", before_steps: ["a"], after_steps: ["a", "b"] }),
+      nodeOf("check", { name: "check_name", paths: ["greeter.py"], status: "added" }),
+    ],
+    operations: [
+      {
+        id: "op-greet",
+        title: "Greet a user",
+        summary: "Empty names are rejected before a greeting is built.",
+        why: "Empty names produced 'Hello, !'.",
+        trigger: "`greet` on the command line",
+        before: ["formats any name"],
+        after: ["checks the name", "formats it"],
+        flow: [
+          { source: "cli", target: "greet", action: "calls greet(name)", phase: "both", kind: "call", data: "name" },
+          { source: "greet", target: "greet", action: "formats the name unchecked", phase: "before", kind: "call" },
+          { source: "greet", target: "check", action: "passes the name", phase: "after", kind: "call" },
+          {
+            source: "check",
+            target: "greet",
+            action: "raises ValueError",
+            phase: "after",
+            kind: "failure",
+            condition: "if the name is empty",
+          },
+        ],
+        node_ids: [],
+        paths: ["greeter.py"],
+        uncertainties: [],
+      },
+      {
+        id: "op-cleanup",
+        title: "Remove the legacy module",
+        summary: "old/legacy.py is gone.",
+        why: null,
+        trigger: null,
+        before: [],
+        after: [],
+        flow: [],
+        node_ids: ["cli"],
+        paths: ["old/legacy.py"],
+        uncertainties: [],
+      },
+    ],
+    impacts: [
+      { category: "api", summary: "greet() raises for empty names.", high: false, operation_ids: [], node_ids: ["check"], paths: ["greeter.py"] },
+      { category: "business_logic", summary: "No greeting for empty names.", high: true, operation_ids: ["op-greet"], node_ids: [], paths: [] },
+    ],
+    file_notes: [
+      noteOf("greeter.py", {
+        role: "Greetings.",
+        logic_changes: [logicOf("Empty names are rejected", { symbols: ["greet"], why: "Callers passed empty strings." })],
+      }),
     ],
   });
 
-  const rows = () =>
-    within(screen.getByRole("list", { name: "Interactions in order" }))
+  const steps = () =>
+    within(screen.getByRole("list", { name: "Steps in order" }))
       .getAllByRole("listitem")
       .map((li) => li.textContent);
+  const details = () => screen.getByRole("complementary", { name: "Flow details" });
+  const pager = () => screen.getByRole("group", { name: "Walk through the steps" });
 
-  /** Old links to a behavior change open one of its files, with the comparison open. */
-  const openChange = () => openRun(standardRoutes(run), "behavior", "?change=change-1");
-
-  it("opens a former Behavior link on the change's file, with its comparison open", async () => {
-    await openChange();
-    expect(tab("Files")).toHaveAttribute("aria-current", "page");
-    const region = screen.getByRole("region", { name: "Behavior across files" });
-    expect(within(region).getByRole("button", { name: /Empty names are rejected/ })).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("article", { name: "File greeter.py" })).toBeInTheDocument();
-  });
-
-  it("stays closed on the file until asked for", async () => {
-    await openRun(standardRoutes(run), "files", "?file=greeter.py");
-    const region = screen.getByRole("region", { name: "Behavior across files" });
-    expect(within(region).getByRole("button", { name: /Empty names are rejected/ })).toHaveAttribute("aria-expanded", "false");
-  });
-
-  it("draws the reported calls between components in order and marks what changed", async () => {
-    await openChange();
-    const diagram = screen.getByRole("region", { name: "Component interactions" });
-    const lanes = within(diagram).getAllByRole("link");
-    expect(lanes.map((a) => a.textContent)).toEqual(["mainfunction", "greetfunction", "check_namefunction"]);
-    // Each component opens the file it lives in.
-    expect(lanes[0]).toHaveAttribute("href", `#/runs/${RUN_ID}/files?file=cli.py`);
-    expect(rows()).toEqual([
-      "main to greet: calls greet(name)Unchanged",
-      "greet: formats the name uncheckedOnly before",
-      "greet to check_name: passes the nameNew",
-      "check_name to greet: raises ValueErrorNew",
-    ]);
-    // Nothing was reported as steps, so the empty before/after columns are not shown.
-    expect(screen.queryByRole("region", { name: "Before and after" })).toBeNull();
-  });
-
-  it("shows the flow as it was before or as it is after", async () => {
-    await openChange();
-    const filter = screen.getByRole("group", { name: "Show interactions" });
-    await userEvent.click(within(filter).getByRole("button", { name: "Before" }));
-    expect(rows()).toEqual(["main to greet: calls greet(name)", "greet: formats the name unchecked"]);
-    await userEvent.click(within(filter).getByRole("button", { name: "After" }));
-    expect(rows()).toEqual([
-      "main to greet: calls greet(name)",
-      "greet to check_name: passes the name",
-      "check_name to greet: raises ValueError",
-    ]);
-  });
-
-  it("dims the calls a pointed-at component takes no part in", async () => {
-    await openChange();
-    const lane = within(screen.getByRole("region", { name: "Component interactions" })).getByRole("link", { name: /check_name/ });
-    await userEvent.hover(lane);
-    const items = within(screen.getByRole("list", { name: "Interactions in order" })).getAllByRole("listitem");
-    expect(items.map((li) => li.classList.contains("seq__row--dim"))).toEqual([true, true, false, false]);
-    await userEvent.unhover(lane);
-    expect(items.some((li) => li.classList.contains("seq__row--dim"))).toBe(false);
-  });
-
-  it("keeps a change that names no file on the overview, as step lists with a tally", async () => {
+  it("lists every operation on the overview and in Review's sidebar, opening the first", async () => {
     await openRun(standardRoutes(run));
-    const region = screen.getByRole("region", { name: "Before and after" });
-    expect(within(region).queryByRole("button", { name: "Empty names are rejected" })).toBeNull();
-    const panel = await expand("Steps only", region);
-    expect(within(panel).getByLabelText("Summary of the difference")).toHaveTextContent("1 new1 unchanged");
+    const overview = screen.getByRole("region", { name: "Affected operations" });
+    expect(within(overview).getAllByRole("link").map((a) => a.textContent)).toEqual(["Greet a user", "Remove the legacy module"]);
+    expect(overview).toHaveTextContent("Summary only");
+    expect(overview).toHaveTextContent("4 steps · 3 components · 2 files");
+    expect(tab("Review")).toHaveTextContent("2");
+
+    await userEvent.click(tab("Review"));
+    const list = await screen.findByRole("navigation", { name: "Operations" });
+    expect(within(list).getByRole("link", { name: "Greet a user" })).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("heading", { level: 2, name: "Greet a user" })).toBeInTheDocument();
+    expect(screen.getByText("Trigger").parentElement).toHaveTextContent("greet on the command line");
+    expect(screen.getByRole("region", { name: "Why" })).toHaveTextContent("Empty names produced 'Hello, !'.");
+  });
+
+  it("moves between operations with j and k, and says when one was only listed briefly", async () => {
+    await openRun(standardRoutes(run), "review");
+    await userEvent.keyboard("j");
+    expect(await screen.findByRole("heading", { level: 2, name: "Remove the legacy module" })).toBeInTheDocument();
+    expect(screen.getByText(/listed this operation briefly/)).toBeInTheDocument();
+    // No flow: its components are listed instead, each with its files.
+    const components = screen.getByRole("region", { name: "Components" });
+    expect(components).toHaveTextContent("main");
+    // Its files are listed once, under Files, not again per component.
+    expect(within(components).queryByRole("link")).toBeNull();
+    expect(within(screen.getByRole("region", { name: "Files" })).getByRole("link", { name: /cli\.py/ })).toHaveAttribute(
+      "href",
+      `#/runs/${RUN_ID}/files?file=cli.py`,
+    );
+    expect(screen.queryByRole("region", { name: "Flow" })).toBeNull();
+    await userEvent.keyboard("k");
+    expect(await screen.findByRole("heading", { level: 2, name: "Greet a user" })).toBeInTheDocument();
+  });
+
+  it("opens a former Behavior link on that operation in Review", async () => {
+    const older = reported({
+      schema_version: 2,
+      behavior_changes: [changeOf("change-1"), changeOf("change-2", { title: "Empty names are rejected" })],
+    });
+    await openRun(standardRoutes(older), "behavior", "?change=change-2");
+    expect(tab("Review")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("heading", { level: 2, name: "Empty names are rejected" })).toBeInTheDocument();
+  });
+
+  it("lists the steps in order, labelling only what differs, and says how to use the diagram", async () => {
+    await openRun(standardRoutes(run), "review");
+    expect(steps()).toEqual([
+      "1main to greetcalls greet(name)",
+      "2greetformats the name uncheckedOnly before",
+      "3greet to check_namepasses the nameNew",
+      "4check_name to greetraises ValueErrorNewFailure path",
+    ]);
+    expect(screen.getByRole("tab", { name: "Steps" })).toHaveAttribute("aria-selected", "true");
+    expect(details()).toHaveTextContent("Click a numbered step or a component in the diagram");
+    expect(pager()).toHaveTextContent("4 steps");
+    const legend = screen.getByLabelText("Legend");
+    expect(legend).toHaveTextContent("New");
+    expect(legend).toHaveTextContent("Only before");
+    expect(legend).toHaveTextContent("Failure path");
+    expect(legend).toHaveTextContent("not a recorded trace");
+  });
+
+  it("offers only the sides that differ, and a legend for what is on screen", async () => {
+    // No step was removed: "What changed" would equal "After", so only Before and After remain.
+    const addedOnly = structuredClone(run);
+    addedOnly.report!.operations[0].flow = addedOnly.report!.operations[0].flow.filter((step) => step.phase !== "before");
+    await openRun(standardRoutes(addedOnly), "review");
+    const sides = screen.getByRole("group", { name: "Show steps" });
+    expect(within(sides).getAllByRole("button").map((b) => b.textContent)).toEqual(["Before", "After"]);
+    expect(within(sides).getByRole("button", { name: "After" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText("Legend")).not.toHaveTextContent("Only before");
+    // Before: only the unchanged call is left, so there is nothing to contrast and no phase legend.
+    await userEvent.click(within(sides).getByRole("button", { name: "Before" }));
+    expect(steps()).toEqual(["1main to greetcalls greet(name)"]);
+    const legend = screen.getByLabelText("Legend");
+    expect(legend).not.toHaveTextContent("New");
+    expect(legend).not.toHaveTextContent("Unchanged");
+  });
+
+  it("shows the flow as it was before or as it is after, numbering what is shown", async () => {
+    await openRun(standardRoutes(run), "review");
+    const sides = screen.getByRole("group", { name: "Show steps" });
+    await userEvent.click(within(sides).getByRole("button", { name: "Before" }));
+    expect(steps()).toEqual(["1main to greetcalls greet(name)", "2greetformats the name uncheckedOnly before"]);
+    await userEvent.click(within(sides).getByRole("button", { name: "After" }));
+    expect(steps().map((text) => text!.slice(0, 1))).toEqual(["1", "2", "3"]);
+  });
+
+  it("shows a chosen step's data and condition, walks through the flow and clears with Escape", async () => {
+    await openRun(standardRoutes(run), "review");
+    await userEvent.click(within(screen.getByRole("list", { name: "Steps in order" })).getByRole("button", { name: /raises ValueError/ }));
+    await waitFor(() => expect(window.location.hash).toBe(`#/runs/${RUN_ID}/review?op=op-greet&step=4`));
+    expect(screen.getByRole("tab", { name: "Details" })).toHaveAttribute("aria-selected", "true");
+    expect(pager()).toHaveTextContent("Step 4 of 4");
+    expect(within(details()).getByRole("region", { name: "When" })).toHaveTextContent("if the name is empty");
+    expect(within(pager()).getByRole("button", { name: "Next" })).toBeDisabled();
+
+    // The pager is one element above the details: the same button, whatever the step shows.
+    const previous = within(pager()).getByRole("button", { name: "Previous" });
+    await userEvent.click(previous);
+    await userEvent.click(previous);
+    await userEvent.click(previous);
+    expect(pager()).toHaveTextContent("Step 1 of 4");
+    expect(within(pager()).getByRole("button", { name: "Previous" })).toBe(previous);
+    expect(within(details()).getByRole("region", { name: "Data passed" })).toHaveTextContent("name");
+
+    // The Steps tab shows the list with the chosen step marked, without losing the choice.
+    await userEvent.click(screen.getByRole("tab", { name: "Steps" }));
+    expect(within(screen.getByRole("list", { name: "Steps in order" })).getByRole("button", { current: "step" })).toHaveTextContent(
+      "calls greet(name)",
+    );
+
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(pager()).toHaveTextContent("4 steps"));
+    expect(screen.getByRole("list", { name: "Steps in order" })).toBeInTheDocument();
+  });
+
+  it("starts walking from the first step with Next, and walks with the arrow keys", async () => {
+    await openRun(standardRoutes(run), "review");
+    await userEvent.click(within(pager()).getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(pager()).toHaveTextContent("Step 1 of 4"));
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+    await waitFor(() => expect(pager()).toHaveTextContent("Step 3 of 4"));
+    await userEvent.keyboard("{ArrowLeft}");
+    await waitFor(() => expect(window.location.hash).toBe(`#/runs/${RUN_ID}/review?op=op-greet&step=2`));
+  });
+
+  it("explains a chosen component: role, change, logic changes and files, with links to Files", async () => {
+    await openRun(standardRoutes(run), "review", "?op=op-greet&node=greet");
+    const panel = details();
+    expect(within(panel).getByRole("heading", { name: "greet" })).toBeInTheDocument();
+    expect(panel).toHaveTextContent("Changed");
+    expect(within(panel).getByRole("region", { name: "Responsibility" })).toHaveTextContent("Builds the greeting for a name.");
+    expect(within(panel).getByRole("region", { name: "What changed" })).toHaveTextContent("Checks the name before formatting it.");
+    const logic = within(panel).getByRole("region", { name: "Logic changes" });
+    expect(logic).toHaveTextContent("Empty names are rejected");
+    expect(logic).toHaveTextContent("Callers passed empty strings.");
+    // The link names the logic change, so Files opens it and finds its lines.
+    expect(within(logic).getByRole("link", { name: "Explanation and diff" })).toHaveAttribute(
+      "href",
+      `#/runs/${RUN_ID}/files?file=greeter.py&logic=1`,
+    );
+    // The observed change to its file, from ScribeRun's own file list.
+    expect(within(panel).getByRole("region", { name: "Where in the code" })).toHaveTextContent("greeter.pyModified +2 −1");
+    // Its dependencies select the other component.
+    await userEvent.click(within(within(panel).getByRole("region", { name: "Depends on" })).getByRole("button", { name: "check_name" }));
+    await waitFor(() => expect(window.location.hash).toBe(`#/runs/${RUN_ID}/review?op=op-greet&node=check`));
+    expect(within(details()).getByRole("heading", { name: "check_name" })).toBeInTheDocument();
+  });
+
+  it("draws each component as a card that says what the run did to it", async () => {
+    await openRun(standardRoutes(run), "review");
+    const diagram = await screen.findByRole("group", { name: "Flow of Greet a user" });
+    await waitFor(() => expect(diagram.querySelectorAll(".fnode")).toHaveLength(3));
+    const cards = [...diagram.querySelectorAll<HTMLButtonElement>(".fnode")];
+    expect(cards.map((card) => card.title)).toEqual(["main", "greet", "check_name"]);
+    expect(cards[1]).toHaveTextContent("Changed");
+    expect(cards[2]).toHaveTextContent("New");
+    expect(cards[0]).not.toHaveTextContent("Unchanged"); // only what changed gets a word
+    // React Flow sets pointer-events: none on the node wrapper; the stylesheet (not loaded here)
+    // gives it back to the card.
+    await userEvent.setup({ pointerEventsCheck: 0 }).click(cards[2]);
+    await waitFor(() => expect(window.location.hash).toBe(`#/runs/${RUN_ID}/review?op=op-greet&node=check`));
+  });
+
+  it("links every impact on the overview to its operation, component or file", async () => {
+    await openRun(standardRoutes(run));
+    const impacts = screen.getByRole("region", { name: "System impact" });
+    const items = within(impacts).getAllByRole("listitem");
+    // High impacts first.
+    expect(items[0]).toHaveTextContent("Business logic");
+    expect(items[0]).toHaveTextContent("High");
+    expect(within(items[0]).getByRole("link", { name: "Greet a user" })).toHaveAttribute("href", `#/runs/${RUN_ID}/review?op=op-greet`);
+    expect(within(items[1]).getByRole("link", { name: "check_name" })).toHaveAttribute(
+      "href",
+      `#/runs/${RUN_ID}/review?op=op-greet&node=check`,
+    );
+    expect(within(items[1]).getByRole("link", { name: /greeter\.py/ })).toHaveAttribute("href", `#/runs/${RUN_ID}/files?file=greeter.py`);
+  });
+
+  it("links a file to the operations it takes part in", async () => {
+    await openRun(standardRoutes(run), "files", "?file=greeter.py");
+    const ops = screen.getByRole("region", { name: "Operations" });
+    expect(within(ops).getByRole("link", { name: "Greet a user" })).toHaveAttribute("href", `#/runs/${RUN_ID}/review?op=op-greet`);
+  });
+
+  it("shows only one side's components and steps, in the same places, and keeps the URL in step", async () => {
+    await openRun(standardRoutes(run), "review", "?op=op-greet&node=check");
+    const diagram = await screen.findByRole("group", { name: "Flow of Greet a user" });
+    await waitFor(() => expect(diagram.querySelectorAll(".fnode")).toHaveLength(3));
+    const placeOf = (name: string) => (diagram.querySelector(`.fnode[title="${name}"]`)!.closest(".react-flow__node") as HTMLElement).style.transform;
+    const greetAt = placeOf("greet");
+    expect(within(details()).getByRole("heading", { name: "check_name" })).toBeInTheDocument();
+
+    // Before: check_name did not take part, so it is not drawn, and it stops being the selection.
+    await userEvent.click(within(screen.getByRole("group", { name: "Show steps" })).getByRole("button", { name: "Before" }));
+    await waitFor(() => expect(window.location.hash).toBe(`#/runs/${RUN_ID}/review?op=op-greet&side=before`));
+    await waitFor(() => expect(diagram.querySelectorAll(".fnode")).toHaveLength(2));
+    expect([...diagram.querySelectorAll<HTMLElement>(".fnode")].map((n) => n.title)).toEqual(["main", "greet"]);
+    expect(placeOf("greet")).toBe(greetAt);
+    expect(within(diagram).getAllByRole("button", { name: /^Step \d/ }).map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Step 1: calls greet(name)",
+      "Step 2: formats the name unchecked",
+    ]);
+    expect(screen.getByRole("list", { name: "Steps in order" })).toBeInTheDocument();
+
+    // After: a step chosen there survives a switch back to what changed.
+    await userEvent.click(within(screen.getByRole("group", { name: "Show steps" })).getByRole("button", { name: "After" }));
+    await userEvent.click(within(screen.getByRole("list", { name: "Steps in order" })).getByRole("button", { name: /passes the name/ }));
+    await waitFor(() => expect(window.location.hash).toBe(`#/runs/${RUN_ID}/review?op=op-greet&side=after&step=3`));
+    expect(pager()).toHaveTextContent("Step 2 of 3"); // numbered as shown
+    await userEvent.click(within(screen.getByRole("group", { name: "Show steps" })).getByRole("button", { name: "What changed" }));
+    await waitFor(() => expect(window.location.hash).toBe(`#/runs/${RUN_ID}/review?op=op-greet&step=3`));
+    expect(pager()).toHaveTextContent("Step 3 of 4");
+  });
+
+  it("drops a linked selection that the side shown hides", async () => {
+    await openRun(standardRoutes(run), "review", "?op=op-greet&side=before&step=3");
+    await waitFor(() => expect(window.location.hash).toBe(`#/runs/${RUN_ID}/review?op=op-greet&side=before`));
+    expect(screen.getByRole("list", { name: "Steps in order" })).toBeInTheDocument();
+  });
+
+  it("leads with the diagram and keeps the step lists one click away", async () => {
+    await openRun(standardRoutes(run), "review");
+    expect(screen.queryByRole("region", { name: "Before and after" })).toBeNull();
+    const more = screen.getByRole("button", { name: "Before and after, as steps" });
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(more);
+    expect(screen.getByText("formats any name")).toBeVisible();
+  });
+
+  it("says an operation is new only when the report says so", async () => {
+    const added = structuredClone(run);
+    const op = added.report!.operations[0];
+    op.status = "added";
+    op.before = [];
+    op.flow = op.flow.filter((step) => step.phase !== "before").map((step) => ({ ...step, phase: "after" as const }));
+    await openRun(standardRoutes(added), "review");
+    expect(screen.getByRole("heading", { level: 2, name: /Greet a user/ })).toHaveTextContent("New operation");
+    expect(screen.getByText("A new operation: every step is new.")).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Show steps" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Before and after, as steps" }));
+    expect(screen.getByText("New in this run: there was no earlier behavior.")).toBeInTheDocument();
+
+    // Without the report saying so, steps all marked new do not make the operation new.
+    delete op.status;
+    cleanup();
+    await openRun(standardRoutes(added), "review");
+    expect(screen.getByText("Every step is marked new; how this worked before was not reported.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Before and after, as steps" }));
+    expect(screen.getByText("Not reported: how this worked before is unknown.")).toBeInTheDocument();
+  });
+
+  it("shows the first three review priorities and the rest on request", async () => {
+    const item = (n: number) => ({ title: `Priority ${n}`, why: "w", check: "c", path: "greeter.py", symbol: null, high: false });
+    await openRun(standardRoutes(reported({ review_guide: { items: [1, 2, 3, 4].map(item), start_here: [], next_actions: [] } })));
+    const region = screen.getByRole("region", { name: "Review first" });
+    expect(within(region).getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Priority 1", "Priority 2", "Priority 3"]);
+    await userEvent.click(within(region).getByRole("button", { name: "Show all 4" }));
+    expect(within(region).getAllByRole("heading", { level: 3 })).toHaveLength(4);
+  });
+
+  it("says so when the report names no operations", async () => {
+    await openRun(standardRoutes(reported()), "review");
+    expect(screen.getByText(/names no affected operations/)).toBeInTheDocument();
   });
 });
 
@@ -1047,13 +1318,14 @@ describe("sidebar", () => {
     expect(screen.getByRole("button", { name: /Keyboard shortcuts/ })).toBeInTheDocument();
   });
 
-  it("lists the two views of a run in the sidebar, without repeating the repository", async () => {
+  it("lists the three views of a run in the sidebar, without repeating the repository", async () => {
     await openRun();
     const views = screen.getByRole("navigation", { name: "Run views" });
     expect(screen.getByRole("banner")).toContainElement(views);
     expect(views).not.toHaveTextContent("sample-repo");
     expect(within(views).getAllByRole("link").map((a) => a.querySelector(".sidenav__text")?.textContent)).toEqual([
       "Overview",
+      "Review",
       "Files",
     ]);
     await userEvent.click(within(screen.getByRole("navigation", { name: "Primary" })).getByRole("link", { name: "All runs" }));

@@ -1,13 +1,13 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 
-/** The two views of a run. */
-export const VIEWS = ["overview", "files"] as const;
+/** The three views of a run. */
+export const VIEWS = ["overview", "review", "files"] as const;
 export type View = (typeof VIEWS)[number];
 
 export interface Route {
   runId: string | null;
   view: View;
-  /** In-view selection, e.g. `file`, `node` or `change`. */
+  /** In-view selection, e.g. `file`, or `op` with `node` or `step`. */
   params: Record<string, string>;
 }
 
@@ -16,10 +16,10 @@ const ROUTE_EVENT = "scriberun:route";
 
 /**
  * Views that used to exist, and where their links lead now: Changes is now Files, a behavior
- * change opens in Files (its `change` parameter selects one of its files), and test results are
- * on the overview.
+ * change is an operation in Review (its `change` parameter selects it), and test results are on
+ * the overview.
  */
-const FORMER_VIEWS: Record<string, View> = { changes: "files", behavior: "files", verification: "overview" };
+const FORMER_VIEWS: Record<string, View> = { changes: "files", behavior: "review", verification: "overview" };
 
 /** `#/runs/<id>` (overview), `#/runs/<id>/<view>` and `#/runs/<id>/<view>?file=src/a.py`. */
 export function parseHash(hash: string): Route {

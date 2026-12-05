@@ -26,8 +26,8 @@ references between fields are checked.
 | `file_notes[].related` | Other files it works with, and how |
 | `directory_notes` | What a folder is for and how it contributes |
 | `context_files` | Unchanged files the agent read that help explain the change |
-| `operations` | Application operations whose behavior changed: what changed and why, what starts them, how they worked before and now, and the flow between components. The most significant (about six) are explained in full and the rest in one line each. If a significant operation does not fit, a limitation starting "Analysis incomplete:" names it |
-| `operations[].flow` | Ordered steps between components: a call, response, asynchronous hand-off, data access or failure path, with the data passed and the condition for a branch, and whether the step exists before, after or both |
+| `operations` | Application operations whose behavior changed: what changed and why, what starts them, how they worked before and now, and the flow between components. The most significant (about six) are explained in full and the rest in one line each. If a significant operation does not fit, a limitation starting "Analysis incomplete:" names it. Review shows each one; older reports' `behavior_changes` appear there the same way. `status` (`added` or `removed`) says an operation is new or gone; without it, an empty `before` means the earlier behavior was not reported |
+| `operations[].flow` | Ordered steps between components: a call, response, asynchronous hand-off, data access or failure path, with the data passed and the condition for a branch, and whether the step exists before, after or both. Review draws it as a diagram laid out automatically; nothing is drawn from model-written markup |
 | `impacts` | Affected parts of the system, each linked to an operation, component or file. Only categories that are really affected appear (see below) |
 | `review_guide.items` | What to review first: a descriptive title, why it matters, what to check, where, and whether it is high priority |
 | `review_guide.next_actions` | What is left for the developer to do |

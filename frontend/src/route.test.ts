@@ -30,10 +30,10 @@ describe("parseHash", () => {
     });
   });
 
-  it("sends links to the former Behavior and Verification views to Files and the overview", () => {
+  it("sends links to the former Behavior and Verification views to Review and the overview", () => {
     expect(parseHash(`#/runs/${ID}/behavior?change=change-1`)).toEqual({
       runId: ID,
-      view: "files",
+      view: "review",
       params: { change: "change-1" },
     });
     expect(parseHash(`#/runs/${ID}/verification`).view).toBe("overview");

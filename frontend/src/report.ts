@@ -7,13 +7,14 @@
  */
 import type {
   ActivityEvent,
-  BehaviorChange,
   ChangedFile,
   ContextFile,
   DirectoryNote,
   FileNote,
-  Interaction,
+  Impact,
   LogicChange,
+  NodeStatus,
+  Operation,
   ReportNode,
   ReviewFocus,
   ReviewItem,
@@ -30,13 +31,15 @@ export interface ReportIndex {
   contextByPath: Map<string, ContextFile>;
   /** Other files whose explanation names this one as related: path -> [{ path, how }]. */
   linkedFrom: Map<string, { path: string; how: string }[]>;
-  /** Behavior changes that list a file directly (`paths`). */
-  changesByPath: Map<string, BehaviorChange[]>;
-  changesById: Map<string, BehaviorChange>;
+  /** Affected operations in report order, older behavior changes included. */
+  operations: ReviewOperation[];
+  operationById: Map<string, ReviewOperation>;
+  /** Operations that list a file directly (`paths`). */
+  operationsByPath: Map<string, ReviewOperation[]>;
   nodeById: Map<string, ReportNode>;
   nodesByPath: Map<string, ReportNode[]>;
-  /** Behavior changes a component implements or takes part in. */
-  changesByNode: Map<string, BehaviorChange[]>;
+  /** Operations a component takes part in, through its flow or its node list. */
+  operationsByNode: Map<string, ReviewOperation[]>;
 }
 
 function push<K, V>(map: Map<K, V[]>, key: K, value: V) {
@@ -48,30 +51,44 @@ function push<K, V>(map: Map<K, V[]>, key: K, value: V) {
   }
 }
 
+/** An affected operation as the Review shows it. */
+export interface ReviewOperation extends Operation {
+  /** Whether the before and after steps are in execution order (older comparisons are not). */
+  ordered: boolean;
+}
+
 /**
- * The report's before/after comparisons for the current views: the older `behavior_changes`, plus
- * every operation (report schema 3) that has before/after steps or a flow. Operations listed only
- * by title and summary are not comparisons. Interim bridge until the Review view shows operations.
+ * The operations whose behavior changed: report schema 3 `operations`, then older reports'
+ * `behavior_changes` in the same shape, so every report version reads the same way. Nothing is
+ * dropped: an operation listed only by title and summary is still an operation.
  */
-export function comparisonsOf(report: RunReport): BehaviorChange[] {
-  const seen = new Set(report.behavior_changes.map((change) => change.id));
-  const fromOperations = (report.operations ?? [])
-    .filter((op) => (op.before.length || op.after.length || op.flow.length) && !seen.has(op.id))
-    .map(
-      (op): BehaviorChange => ({
-        id: op.id,
-        title: op.title,
-        description: op.why ? `${op.summary} ${op.why}` : op.summary,
-        representation: "flow",
-        before_steps: op.before,
-        after_steps: op.after,
-        uncertainties: op.uncertainties,
-        node_ids: op.node_ids,
-        interactions: op.flow,
-        paths: op.paths,
-      }),
-    );
-  return [...report.behavior_changes, ...fromOperations];
+export function operationsOf(report: RunReport | null): ReviewOperation[] {
+  if (!report) return [];
+  const operations: ReviewOperation[] = (report.operations ?? []).map((op) => ({ ...op, ordered: true }));
+  const seen = new Set(operations.map((op) => op.id));
+  for (const change of report.behavior_changes) {
+    if (seen.has(change.id)) continue;
+    operations.push({
+      id: change.id,
+      title: change.title,
+      summary: change.description,
+      why: null,
+      trigger: null,
+      before: change.before_steps,
+      after: change.after_steps,
+      flow: change.interactions,
+      node_ids: change.node_ids,
+      paths: change.paths,
+      uncertainties: change.uncertainties,
+      ordered: change.representation === "flow",
+    });
+  }
+  return operations;
+}
+
+/** Whether the agent explained an operation in full (steps or a flow), not only named it. */
+export function isDetailed(op: Operation): boolean {
+  return op.before.length > 0 || op.after.length > 0 || op.flow.length > 0;
 }
 
 export function indexReport(report: RunReport | null): ReportIndex {
@@ -82,11 +99,12 @@ export function indexReport(report: RunReport | null): ReportIndex {
     dirByPath: new Map(),
     contextByPath: new Map(),
     linkedFrom: new Map(),
-    changesByPath: new Map(),
-    changesById: new Map(),
+    operations: [],
+    operationById: new Map(),
+    operationsByPath: new Map(),
     nodeById: new Map(),
     nodesByPath: new Map(),
-    changesByNode: new Map(),
+    operationsByNode: new Map(),
   };
   if (!report) return index;
   for (const note of report.file_notes) {
@@ -101,79 +119,129 @@ export function indexReport(report: RunReport | null): ReportIndex {
   for (const item of report.review_guide.items) push(index.itemsByPath, item.path, item);
   for (const dir of report.directory_notes) index.dirByPath.set(dir.path.replace(/\/+$/, ""), dir);
   for (const context of report.context_files) index.contextByPath.set(context.path, context);
-  const comparisons = comparisonsOf(report);
-  for (const change of comparisons) {
-    index.changesById.set(change.id, change);
-    for (const path of change.paths) push(index.changesByPath, path, change);
-  }
   for (const node of report.nodes) {
     index.nodeById.set(node.id, node);
     for (const ref of node.source_refs) push(index.nodesByPath, ref.path, node);
   }
-  for (const change of comparisons) {
-    for (const id of change.node_ids) push(index.changesByNode, id, change);
-    for (const step of change.interactions) {
-      push(index.changesByNode, step.source, change);
-      push(index.changesByNode, step.target, change);
+  index.operations = operationsOf(report);
+  for (const op of index.operations) {
+    index.operationById.set(op.id, op);
+    for (const path of op.paths) push(index.operationsByPath, path, op);
+    for (const id of op.node_ids) push(index.operationsByNode, id, op);
+    for (const step of op.flow) {
+      push(index.operationsByNode, step.source, op);
+      push(index.operationsByNode, step.target, op);
     }
   }
   return index;
 }
 
 // -------------------------------------------------------------------------------------------------
-// Interactions
+// Components and operations
 // -------------------------------------------------------------------------------------------------
-
-/** Components that take part in a change's interactions, in order of first appearance. */
-export function participants(interactions: Interaction[], index: ReportIndex): ReportNode[] {
-  const seen = new Map<string, ReportNode>();
-  for (const step of interactions) {
-    for (const id of [step.source, step.target]) {
-      const node = index.nodeById.get(id);
-      if (node && !seen.has(id)) seen.set(id, node);
-    }
-  }
-  return [...seen.values()];
-}
-
-export type PhaseFilter = "all" | "before" | "after";
-
-/** Interactions as they were before, as they are after, or all of them (to see what differs). */
-export function interactionsIn(interactions: Interaction[], filter: PhaseFilter): Interaction[] {
-  if (filter === "all") return interactions;
-  return interactions.filter((step) => step.phase === "both" || step.phase === filter);
-}
 
 /** Paths a node points at, without duplicates, in report order. */
 export function pathsOfNode(node: ReportNode): string[] {
   return [...new Set(node.source_refs.map((ref) => ref.path))];
 }
 
-/** Behavior changes that list `path`, or are implemented by components that live in it. */
-export function changesForPath(index: ReportIndex, path: string): BehaviorChange[] {
-  const out: BehaviorChange[] = [...(index.changesByPath.get(path) ?? [])];
+/**
+ * Whether the run added, changed or removed a component, as the agent reported it. Older reports
+ * have no status, only their description of the change, which says "unchanged" when nothing did.
+ */
+export function nodeStatus(node: ReportNode): NodeStatus {
+  if (node.status) return node.status;
+  return node.behavior_change.trim().toLowerCase().replace(/\.$/, "") === "unchanged" ? "unchanged" : "changed";
+}
+
+/** Operations that list `path`, or that components living in it take part in. */
+export function operationsForPath(index: ReportIndex, path: string): ReviewOperation[] {
+  const out: ReviewOperation[] = [...(index.operationsByPath.get(path) ?? [])];
   for (const node of index.nodesByPath.get(path) ?? []) {
-    for (const change of index.changesByNode.get(node.id) ?? []) {
-      if (!out.includes(change)) out.push(change);
+    for (const op of index.operationsByNode.get(node.id) ?? []) {
+      if (!out.includes(op)) out.push(op);
     }
+  }
+  return index.operations.filter((op) => out.includes(op));
+}
+
+/** Component ids an operation names, in order of first appearance: its flow, then its node list. */
+export function operationNodeIds(op: Operation): string[] {
+  return [...new Set([...op.flow.flatMap((step) => [step.source, step.target]), ...op.node_ids])];
+}
+
+/** Components an operation names that the report describes. */
+export function nodesForOperation(index: ReportIndex, op: Operation): ReportNode[] {
+  return operationNodeIds(op)
+    .map((id) => index.nodeById.get(id))
+    .filter((node): node is ReportNode => Boolean(node));
+}
+
+/** Files an operation lists, then those of the components it names. */
+export function pathsForOperation(index: ReportIndex, op: Operation): string[] {
+  const paths = new Set<string>(op.paths);
+  for (const node of nodesForOperation(index, op)) pathsOfNode(node).forEach((path) => paths.add(path));
+  return [...paths];
+}
+
+const cleanSymbol = (symbol: string) => symbol.trim().replace(/\(\)$/, "");
+const lastName = (symbol: string) => symbol.split(/\.|::|#/).pop() ?? symbol;
+
+/** A logic change the agent explained for a component, with its position in the file's note. */
+export interface NodeLogicChange {
+  path: string;
+  change: LogicChange;
+  /** Index in that file's `logic_changes`, which Files uses to open the same explanation. */
+  n: number;
+}
+
+/**
+ * The logic changes the agent explained for a component, found through its structured references:
+ * in each file the component lives in (`source_refs`), a logic change belongs to it when one of its
+ * symbols is exactly the component's symbol there, its qualified name (`Class.method`), or for a
+ * class one of the class's members. A bare name (`handle`) counts only when no other component in
+ * that file has a symbol of that name, so similarly named symbols are never confused. Nothing is
+ * matched by resemblance, and nothing is invented.
+ */
+export function logicChangesForNode(node: ReportNode, index: ReportIndex): NodeLogicChange[] {
+  const out: NodeLogicChange[] = [];
+  const parent = node.parent_id ? index.nodeById.get(node.parent_id) : undefined;
+  for (const path of pathsOfNode(node)) {
+    const refs = node.source_refs.filter((ref) => ref.path === path && ref.symbol).map((ref) => cleanSymbol(ref.symbol!));
+    const exact = new Set([...refs, node.name, ...(parent ? [`${parent.name}.${node.name}`] : [])].map(cleanSymbol));
+    // Bare names other components in this file are also known by.
+    const others = new Set(
+      (index.nodesByPath.get(path) ?? [])
+        .filter((other) => other.id !== node.id && other.id !== node.parent_id)
+        .flatMap((other) => [
+          other.name,
+          ...other.source_refs.filter((ref) => ref.path === path && ref.symbol).map((ref) => cleanSymbol(ref.symbol!)),
+        ])
+        .map(lastName),
+    );
+    const owns = (raw: string) => {
+      const symbol = cleanSymbol(raw);
+      const bare = !/\.|::|#/.test(symbol);
+      // A bare name another component in this file also has could mean either: match neither.
+      if (bare && others.has(symbol)) return false;
+      if (exact.has(symbol)) return true;
+      if (node.kind === "class" && [...exact].some((name) => symbol.startsWith(`${name}.`))) return true;
+      return bare && [...exact].some((name) => lastName(name) === symbol);
+    };
+    (index.noteByPath.get(path)?.logic_changes ?? []).forEach((change, n) => {
+      if (change.symbols.some(owns)) out.push({ path, change, n });
+    });
   }
   return out;
 }
 
-/** Components a behavior change names, either as implementers or in its interactions. */
-export function nodesForChange(index: ReportIndex, change: BehaviorChange): ReportNode[] {
-  const ids = new Set([...change.node_ids, ...change.interactions.flatMap((s) => [s.source, s.target])]);
-  return [...ids].map((id) => index.nodeById.get(id)).filter((node): node is ReportNode => Boolean(node));
-}
-
-/** Files a behavior change lists, then those of the components that implement it. */
-export function pathsForChange(index: ReportIndex, change: BehaviorChange): string[] {
-  const paths = new Set<string>(change.paths);
-  for (const id of nodesForChange(index, change).map((node) => node.id)) {
-    const node = index.nodeById.get(id);
-    if (node) pathsOfNode(node).forEach((path) => paths.add(path));
-  }
-  return [...paths];
+/** System impacts, high ones first, otherwise in the agent's order. */
+export function impactsOf(report: RunReport | null): Impact[] {
+  const impacts = report?.impacts ?? [];
+  return impacts
+    .map((impact, order) => ({ impact, order }))
+    .sort((a, b) => Number(b.impact.high) - Number(a.impact.high) || a.order - b.order)
+    .map(({ impact }) => impact);
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -237,7 +305,7 @@ export function explainedChanges(path: string, index: ReportIndex): Explained[] 
   const note = index.noteByPath.get(path);
   if (note && note.logic_changes.length > 0) return note.logic_changes.map((c) => ({ ...c, from: "file" }));
   return (index.nodesByPath.get(path) ?? [])
-    .filter((node) => node.behavior_change.trim().toLowerCase().replace(/\.$/, "") !== "unchanged")
+    .filter((node) => nodeStatus(node) !== "unchanged")
     .map((node) => ({
       title: node.name,
       significance: "behavior",
@@ -333,19 +401,13 @@ export function fileEntries(files: ChangedFile[], report: RunReport | null, extr
   return entries;
 }
 
-/** Every file the report names through components or behavior changes, in report order. */
+/** Every file the report names through components or operations, in report order. */
 export function reportedPaths(report: RunReport | null): string[] {
   if (!report) return [];
   const paths = new Set<string>();
   for (const node of report.nodes) node.source_refs.forEach((ref) => paths.add(ref.path));
-  for (const change of comparisonsOf(report)) change.paths.forEach((path) => paths.add(path));
+  for (const op of operationsOf(report)) op.paths.forEach((path) => paths.add(path));
   return [...paths];
-}
-
-/** Behavior changes that point at no file, so Files cannot show them next to one. */
-export function unattachedChanges(report: RunReport | null, index: ReportIndex): BehaviorChange[] {
-  if (!report) return [];
-  return comparisonsOf(report).filter((change) => pathsForChange(index, change).length === 0);
 }
 
 export const UNGROUPED = "Other files";

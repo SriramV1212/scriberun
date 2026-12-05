@@ -303,6 +303,13 @@ class Operation(_Strict):
 
     id: Slug = Field(description="Stable identifier, e.g. 'op-1'.")
     title: Label = Field(description="The operation as a user or caller knows it.")
+    status: Literal["added", "changed", "removed"] | None = Field(
+        default=None,
+        description=(
+            "added: the operation did not exist before this run; removed: it no longer exists. "
+            "Leave out when unsure."
+        ),
+    )
     summary: Note = Field(description="What changed in it, specifically.")
     why: Note | None = Field(default=None, description="Why, if known and not obvious.")
     trigger: Step | None = Field(
@@ -311,15 +318,20 @@ class Operation(_Strict):
     before: list[Step] = Field(
         default_factory=list,
         max_length=20,
-        description="How it worked before, in order. Empty for a new operation or if unknown.",
+        description=(
+            "How it worked before, in order. Empty for a new operation (status 'added') or when "
+            "you do not know; never reconstruct it without evidence."
+        ),
     )
     after: list[Step] = Field(default_factory=list, max_length=20, description="How it works now.")
     flow: list[Interaction] = Field(
         default_factory=list,
         max_length=40,
         description=(
-            "Steps between nodes in order, including unchanged nodes needed to follow it, "
-            "branches, async hand-offs and failure paths. Only what the code shows."
+            "The steps as the code executes them, in order: each call, response, async hand-off, "
+            "data access and failure path between nodes, with its branch condition and the data "
+            "passed when they matter. Include unchanged nodes needed to follow it. Mark steps "
+            "that only existed before or only exist now. Leave empty for a simple change."
         ),
     )
     node_ids: list[Slug] = Field(
@@ -391,8 +403,18 @@ class Node(_Strict):
     )
     kind: NodeKind
     name: Label
-    responsibility: Text
-    behavior_change: Text = Field(description="What changed in this node, or 'unchanged'.")
+    responsibility: Text = Field(
+        description=(
+            "What this node does in the application and in this flow, specifically: what it "
+            "receives, decides, stores or returns. Never only its name or kind."
+        )
+    )
+    behavior_change: Text = Field(
+        description=(
+            "What it does differently now, concretely (the new check, call, state or error), or "
+            "'unchanged'. Not just 'New' or 'Updated'."
+        )
+    )
     # Unlabelled links (versions 1 and 2), replaced by ``relations``.
     related_node_ids: SkipJsonSchema[list[Slug]] = Field(default_factory=list, max_length=30)
     source_refs: list[SourceRef] = Field(default_factory=list, max_length=20)

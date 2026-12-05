@@ -1,7 +1,7 @@
 /**
  * The frame around every page: a persistent sidebar (brand, navigation, and at the bottom the
  * theme switch) beside the page content, with the keyboard shortcuts in the content's top-right
- * corner. A run page adds its two views to the sidebar through `SidebarSlot`, so the sidebar
+ * corner. A run page adds its three views to the sidebar through `SidebarSlot`, so the sidebar
  * itself never remounts.
  */
 import { createContext, useRef, useState, type ReactNode } from "react";
@@ -65,15 +65,15 @@ function Shortcuts({ onClose }: { onClose: () => void }) {
       <dl>
         <div>
           <dt>
-            <Kbd>1</Kbd> <Kbd>2</Kbd>
+            <Kbd>1</Kbd> <Kbd>2</Kbd> <Kbd>3</Kbd>
           </dt>
-          <dd>Overview, Files</dd>
+          <dd>Overview, Review, Files</dd>
         </div>
         <div>
           <dt>
             <Kbd>j</Kbd> <Kbd>k</Kbd>
           </dt>
-          <dd>Next and previous file</dd>
+          <dd>Next and previous file or operation</dd>
         </div>
         <div>
           <dt>
@@ -104,6 +104,18 @@ function Shortcuts({ onClose }: { onClose: () => void }) {
             <Kbd>?</Kbd>
           </dt>
           <dd>Show or hide this list</dd>
+        </div>
+        <div>
+          <dt>
+            <Kbd>Esc</Kbd>
+          </dt>
+          <dd>Clear the selection in a flow</dd>
+        </div>
+        <div>
+          <dt>
+            <Kbd>←</Kbd> <Kbd>→</Kbd>
+          </dt>
+          <dd>Previous and next step in a flow</dd>
         </div>
       </dl>
       <button type="button" className="link-button" onClick={onClose}>
