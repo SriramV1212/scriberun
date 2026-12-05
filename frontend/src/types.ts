@@ -98,6 +98,8 @@ export type NodeStatus = "added" | "changed" | "removed" | "unchanged";
 export interface Operation {
   id: string;
   title: string;
+  /** "added": did not exist before this run; "removed": no longer exists. Absent when not reported. */
+  status?: "added" | "changed" | "removed" | null;
   summary: string;
   why: string | null;
   trigger: string | null;

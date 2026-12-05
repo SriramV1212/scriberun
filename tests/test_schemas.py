@@ -474,6 +474,16 @@ def test_flow_steps_default_to_a_plain_call() -> None:
     assert (step.kind, step.phase, step.data, step.condition) == ("call", "after", None, None)
 
 
+def test_an_operation_can_say_it_is_new_or_removed_and_is_unknown_otherwise() -> None:
+    data = make_report(**v3_fields())
+    assert validate(data).operations[0].status is None
+    data["operations"][0]["status"] = "added"
+    assert validate(data).operations[0].status == "added"
+    data["operations"][0]["status"] = "renamed"
+    with pytest.raises(ValidationError):
+        validate(data)
+
+
 def test_references_between_operations_impacts_and_nodes_are_checked() -> None:
     def rejected(mutate, message: str) -> None:
         data = make_report(**v3_fields())

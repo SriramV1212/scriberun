@@ -1031,6 +1031,77 @@ describe("before and after across files", () => {
   });
 });
 
+describe("affected operations and system impact on the overview", () => {
+  const op = (id: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    title: `Operation ${id}`,
+    summary: `What changed in ${id}.`,
+    why: null,
+    trigger: null,
+    before: [],
+    after: [],
+    flow: [],
+    node_ids: [],
+    paths: [],
+    uncertainties: [],
+    ...extra,
+  });
+  const run = reported({
+    schema_version: 3,
+    nodes: [nodeOf("check", { name: "check_name", paths: ["greeter.py"] })],
+    operations: [
+      op("greet", { before: ["formats any name"], after: ["checks the name"], paths: ["greeter.py"] }),
+      op("cleanup", { status: "removed", paths: ["old/legacy.py"] }),
+      op("loose", { status: "added", after: ["a step in no file"] }),
+    ],
+    impacts: [
+      { category: "api", summary: "greet() can raise.", high: false, operation_ids: [], node_ids: ["check"], paths: ["greeter.py"] },
+      { category: "business_logic", summary: "No greeting for empty names.", high: true, operation_ids: ["greet"], node_ids: [], paths: [] },
+    ],
+  });
+
+  it("lists every operation, linking each to where Files explains it", async () => {
+    await openRun(standardRoutes(run));
+    const region = screen.getByRole("region", { name: "Affected operations" });
+    const items = within(region).getAllByRole("listitem");
+    expect(items.map((li) => li.textContent)).toEqual([
+      "Operation greetWhat changed in greet.",
+      "Operation cleanupRemoved operationWhat changed in cleanup.",
+      "Operation looseNew operationWhat changed in loose.",
+    ]);
+    // A comparison opens on one of its files; an operation listed only by its files opens the first.
+    expect(within(items[0]).getByRole("link")).toHaveAttribute("href", `#/runs/${RUN_ID}/files?change=greet`);
+    expect(within(items[1]).getByRole("link")).toHaveAttribute("href", `#/runs/${RUN_ID}/files?file=old%2Flegacy.py`);
+    // One that names no file has nowhere to go; it is shown below, under Before and after.
+    expect(within(items[2]).queryByRole("link")).toBeNull();
+  });
+
+  it("lists impacts high ones first, each linked to its operation, component or file", async () => {
+    await openRun(standardRoutes(run));
+    const items = within(screen.getByRole("region", { name: "System impact" })).getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("Business logic");
+    expect(items[0]).toHaveTextContent("High");
+    expect(within(items[0]).getByRole("link", { name: "Operation greet" })).toHaveAttribute("href", `#/runs/${RUN_ID}/files?change=greet`);
+    expect(within(items[1]).getByRole("link", { name: "check_name" })).toHaveAttribute("href", `#/runs/${RUN_ID}/files?file=greeter.py`);
+    expect(within(items[1]).getByRole("link", { name: /greeter\.py/ })).toHaveAttribute("href", `#/runs/${RUN_ID}/files?file=greeter.py`);
+  });
+
+  it("shows the first three review priorities and the rest on request", async () => {
+    const item = (n: number) => ({ title: `Priority ${n}`, why: "w", check: "c", path: "greeter.py", symbol: null, high: false });
+    await openRun(standardRoutes(reported({ review_guide: { items: [1, 2, 3, 4].map(item), start_here: [], next_actions: [] } })));
+    const region = screen.getByRole("region", { name: "Review first" });
+    expect(within(region).getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Priority 1", "Priority 2", "Priority 3"]);
+    await userEvent.click(within(region).getByRole("button", { name: "Show all 4" }));
+    expect(within(region).getAllByRole("heading", { level: 3 })).toHaveLength(4);
+  });
+
+  it("leaves both sections out for a report without operations or impacts", async () => {
+    await openRun(standardRoutes(reported()));
+    expect(screen.queryByRole("region", { name: "Affected operations" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "System impact" })).toBeNull();
+  });
+});
+
 describe("sidebar", () => {
   afterEach(() => {
     window.localStorage.clear();

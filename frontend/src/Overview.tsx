@@ -1,7 +1,9 @@
 /**
- * Overview: one reading column. What was done, what to review first, what is left to do, how
- * testing went, and what to be careful about. Everything secondary (decisions, the prompt, the
- * activity log, run details, token usage and the raw report) sits in a quiet list at the end.
+ * Overview: what was done, which operations it affects and which parts of the system it touches
+ * (each linked to where Files explains it), then, compactly, what to review first, what is left
+ * to do, how testing went and what to be careful about. Everything secondary (decisions, the
+ * prompt, the activity log, run details, token usage and the raw report) sits in a quiet list at
+ * the end.
  *
  * Most of this page is the agent's report; lines ScribeRun recorded itself are marked Observed.
  */
@@ -9,10 +11,14 @@ import { useMemo, useState, type ReactNode } from "react";
 import { ActivityList } from "./Activity";
 import { ActivityLog, ConcernsAndLimitations, Tests } from "./Checks";
 import { BehaviorComparison } from "./Comparison";
-import { formatAbsolute, formatDuration, stateLabel, summaryAfterTitle } from "./format";
+import { RichText } from "./FileExplain";
+import { formatAbsolute, formatDuration, IMPACT_LABELS, stateLabel, summaryAfterTitle } from "./format";
 import {
   explanationCoverage,
+  impactsOf,
   observedChecks,
+  operationTarget,
+  pathsOfNode,
   reviewPriorities,
   unattachedChanges,
   type ReportIndex,
@@ -21,10 +27,108 @@ import {
 import { runHref, useLinkHandler } from "./route";
 import { UsageSection } from "./Usage";
 import { Block, Disclosure, Notice, ObservedMark, PathText } from "./ui";
-import type { ChangedFile, Decision, EventList, RunDetail } from "./types";
+import type { ChangedFile, Decision, EventList, Impact, Operation, RunDetail } from "./types";
 
 const LATEST_EVENTS = 6;
+const PRIORITIES_SHOWN = 3;
 const PROMPT_CLAMP = 320;
+
+// -------------------------------------------------------------------------------------------------
+// Affected operations and system impact
+// -------------------------------------------------------------------------------------------------
+
+/** A link to where Files explains an operation, or null when it names no file. */
+function operationHref(runId: string, op: Operation, index: ReportIndex): string | null {
+  const target = operationTarget(op, index);
+  return target ? runHref(runId, "files", target) : null;
+}
+
+const STATUS_TAGS = { added: "New operation", removed: "Removed operation" } as const;
+
+function AffectedOperations({ run, index }: { run: RunDetail; index: ReportIndex }) {
+  const onClick = useLinkHandler();
+  const operations = run.report?.operations ?? [];
+  if (operations.length === 0) return null;
+  return (
+    <Block title="Affected operations" className="block--wide">
+      <ul className="operations">
+        {operations.map((op) => {
+          const href = operationHref(run.run_id, op, index);
+          const tag = op.status === "added" || op.status === "removed" ? STATUS_TAGS[op.status] : null;
+          return (
+            <li key={op.id} className="operation">
+              <p className="operation__head">
+                {href ? (
+                  <a className="operation__title" href={href} onClick={onClick}>
+                    {op.title}
+                  </a>
+                ) : (
+                  <span className="operation__title">{op.title}</span>
+                )}
+                {tag && <span className={`operation__tag operation__tag--${op.status}`}>{tag}</span>}
+              </p>
+              <p className="operation__summary">
+                <RichText text={op.summary} />
+              </p>
+            </li>
+          );
+        })}
+      </ul>
+    </Block>
+  );
+}
+
+/** Where an impact points: its operations, its components' files, its files, all in Files. */
+function ImpactLinks({ run, impact, index }: { run: RunDetail; impact: Impact; index: ReportIndex }) {
+  const onClick = useLinkHandler();
+  const links: { key: string; href: string; label: ReactNode }[] = [];
+  for (const id of impact.operation_ids) {
+    const op = run.report?.operations.find((candidate) => candidate.id === id);
+    const href = op ? operationHref(run.run_id, op, index) : null;
+    if (op && href) links.push({ key: `op:${id}`, href, label: op.title });
+  }
+  for (const id of impact.node_ids) {
+    const node = index.nodeById.get(id);
+    const path = node ? pathsOfNode(node)[0] : undefined;
+    if (node && path) links.push({ key: `node:${id}`, href: runHref(run.run_id, "files", { file: path }), label: <code>{node.name}</code> });
+  }
+  for (const path of impact.paths) {
+    links.push({ key: `path:${path}`, href: runHref(run.run_id, "files", { file: path }), label: <PathText path={path} /> });
+  }
+  if (links.length === 0) return null;
+  return (
+    <p className="impact__links">
+      {links.map((link) => (
+        <a key={link.key} href={link.href} onClick={onClick}>
+          {link.label}
+        </a>
+      ))}
+    </p>
+  );
+}
+
+function SystemImpact({ run, index }: { run: RunDetail; index: ReportIndex }) {
+  const impacts = impactsOf(run.report);
+  if (impacts.length === 0) return null;
+  return (
+    <Block title="System impact" className="block--wide">
+      <ul className="impacts">
+        {impacts.map((impact, i) => (
+          <li key={i} className={`impact${impact.high ? " impact--high" : ""}`}>
+            <span className="impact__category">{IMPACT_LABELS[impact.category]}</span>
+            <div className="impact__body">
+              <p className="impact__summary">
+                <RichText text={impact.summary} />
+                {impact.high && <span className="impact__high">High</span>}
+              </p>
+              <ImpactLinks run={run} impact={impact} index={index} />
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Block>
+  );
+}
 
 // -------------------------------------------------------------------------------------------------
 // Review first
@@ -55,15 +159,23 @@ function PriorityItem({ runId, item, filesLoaded }: { runId: string; item: Revie
 
 function ReviewFirst({ run, files }: { run: RunDetail; files: ChangedFile[] | null }) {
   const items = useMemo(() => reviewPriorities(run.report, files ?? []), [run.report, files]);
+  const [all, setAll] = useState(false);
   // Nothing reported means nothing to show; every change is still listed under Files.
   if (items.length === 0) return null;
+  // The first few (high ones first) are what matters at a glance; the rest are one click away.
+  const shown = all ? items : items.slice(0, PRIORITIES_SHOWN);
   return (
     <Block title="Review first">
       <ol className="priorities">
-        {items.map((item, i) => (
+        {shown.map((item, i) => (
           <PriorityItem key={i} runId={run.run_id} item={item} filesLoaded={files !== null} />
         ))}
       </ol>
+      {items.length > PRIORITIES_SHOWN && (
+        <button type="button" className="text-button doc__more" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? "Show fewer" : `Show all ${items.length}`}
+        </button>
+      )}
     </Block>
   );
 }
@@ -255,20 +367,24 @@ export function Overview({
         </Block>
       )}
 
-      {report && <ReviewFirst run={run} files={files} />}
+      {report && <AffectedOperations run={run} index={index} />}
+      {report && <SystemImpact run={run} index={index} />}
 
-      {actions.length > 0 && (
-        <Block title="Next steps">
-          <ol className="steps">
-            {actions.map((action, i) => (
-              <li key={i}>{action}</li>
-            ))}
-          </ol>
-        </Block>
-      )}
-
-      <Tests run={run} events={events} error={eventsError} checks={checks} />
-      <ConcernsAndLimitations run={run} checks={checks} />
+      {/* Secondary: compact, side by side on wide screens. */}
+      <div className="doc__secondary">
+        {report && <ReviewFirst run={run} files={files} />}
+        {actions.length > 0 && (
+          <Block title="Next steps">
+            <ol className="steps">
+              {actions.map((action, i) => (
+                <li key={i}>{action}</li>
+              ))}
+            </ol>
+          </Block>
+        )}
+        <Tests run={run} events={events} error={eventsError} checks={checks} />
+        <ConcernsAndLimitations run={run} checks={checks} />
+      </div>
 
       {loose.length > 0 && (
         <Block title="Before and after">

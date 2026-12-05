@@ -12,8 +12,10 @@ import type {
   ContextFile,
   DirectoryNote,
   FileNote,
+  Impact,
   Interaction,
   LogicChange,
+  Operation,
   ReportNode,
   ReviewFocus,
   ReviewItem,
@@ -174,6 +176,35 @@ export function pathsForChange(index: ReportIndex, change: BehaviorChange): stri
     if (node) pathsOfNode(node).forEach((path) => paths.add(path));
   }
   return [...paths];
+}
+
+// -------------------------------------------------------------------------------------------------
+// Operations and impacts on the overview
+// -------------------------------------------------------------------------------------------------
+
+/** System impacts, high ones first, otherwise in the agent's order. */
+export function impactsOf(report: RunReport | null): Impact[] {
+  const impacts = report?.impacts ?? [];
+  return impacts
+    .map((impact, order) => ({ impact, order }))
+    .sort((a, b) => Number(b.impact.high) - Number(a.impact.high) || a.order - b.order)
+    .map(({ impact }) => impact);
+}
+
+/**
+ * Where an operation is explained in Files: its before and after comparison, opened on one of its
+ * files, when it has one with files; otherwise its first file. Null when it names no file (an
+ * operation without files is shown on the overview itself, under Before and after).
+ */
+export function operationTarget(op: Operation, index: ReportIndex): { change: string } | { file: string } | null {
+  const change = index.changesById.get(op.id);
+  if (change && pathsForChange(index, change).length > 0) return { change: op.id };
+  const fromNodes = op.node_ids.flatMap((id) => {
+    const node = index.nodeById.get(id);
+    return node ? pathsOfNode(node) : [];
+  });
+  const path = op.paths[0] ?? fromNodes[0];
+  return path ? { file: path } : null;
 }
 
 // -------------------------------------------------------------------------------------------------

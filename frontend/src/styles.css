@@ -802,9 +802,39 @@ code {
 
 /* ---------- Overview: one reading column, structure from type and space ---------- */
 
+/* Paragraphs keep a reading width; operations and impacts use the room a wide screen has. */
 .doc {
+  max-width: 1180px;
+}
+.doc > *:not(.block--wide):not(.doc__secondary) {
   max-width: var(--reading);
 }
+.doc__secondary {
+  display: grid;
+  gap: 44px;
+  margin-top: 44px;
+}
+.doc__secondary:empty {
+  display: none;
+}
+.doc .doc__secondary > .block {
+  min-width: 0;
+  margin-top: 0;
+}
+.doc__secondary + .block {
+  margin-top: 44px;
+}
+@media (min-width: 1280px) {
+  .doc__secondary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 56px;
+  }
+}
+.doc__more {
+  margin-top: var(--space-3);
+  font-size: var(--text-sm);
+}
+
 .doc__lead {
   margin-bottom: var(--space-6);
 }
@@ -1772,6 +1802,133 @@ code {
 .seq__legend {
   padding: 0 var(--space-4) var(--space-3);
   font-size: 0.88rem;
+}
+
+/* ---------- Overview: affected operations and system impact ---------- */
+
+.operations,
+.impacts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+/* Operations and impacts: one frame each, rows divided by rules. */
+.block--wide .operations,
+.block--wide .impacts {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+.operation {
+  padding: var(--space-4) var(--space-5);
+}
+.operation__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+}
+.operation__tag {
+  color: var(--ok);
+  font-size: var(--text-xs);
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.operation__tag--removed {
+  color: var(--bad);
+}
+.operation + .operation,
+.block--wide .impact + .impact {
+  border-top: 1px solid var(--border);
+}
+.operation__title {
+  font-size: var(--text-md);
+  font-weight: 600;
+  text-decoration: none;
+}
+.operation__title:hover {
+  text-decoration: underline;
+}
+.operation__summary {
+  max-width: 88ch;
+  margin-top: 2px;
+  color: var(--fg-body);
+  overflow-wrap: anywhere;
+}
+.impacts {
+  gap: var(--space-4);
+}
+.block--wide .impacts {
+  gap: 0;
+}
+/* The category in a narrow column, so the summaries line up and the categories scan down. */
+.impact {
+  display: grid;
+  grid-template-columns: 124px minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: baseline;
+}
+.block--wide .impact {
+  grid-template-columns: 148px minmax(0, 1fr);
+  padding: var(--space-3) var(--space-5);
+}
+.block--wide .impact__summary,
+.block--wide .impact__links {
+  max-width: 88ch;
+}
+.impact--high {
+  background: color-mix(in srgb, var(--bad) 5%, transparent);
+}
+.impact__category {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.impact__summary {
+  color: var(--fg-body);
+  overflow-wrap: anywhere;
+}
+.impact__high {
+  margin-left: var(--space-2);
+  color: var(--bad);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.impact__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+}
+.impact__links a {
+  text-decoration: none;
+}
+.impact__links a:hover {
+  text-decoration: underline;
+}
+.impact__links code {
+  color: var(--accent);
+  background: none;
+  padding: 0;
+}
+@media (max-width: 720px) {
+  .impact,
+  .block--wide .impact {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .operation {
+    padding: var(--space-3) var(--space-4);
+  }
+  .block--wide .impact {
+    padding: var(--space-3) var(--space-4);
+  }
 }
 
 /* ---------- Changes: files in the sidebar, the file across the page ---------- */

@@ -9,6 +9,7 @@ import {
   fileLinks,
   folderNote,
   groupEntries,
+  impactsOf,
   indexReport,
   interactionsIn,
   nodesForChange,
@@ -347,5 +348,21 @@ describe("explanationCoverage", () => {
     expect(explanationCoverage(null, [file("a.py")])).toBeNull();
     expect(explanationCoverage(reportOf(ID), [])).toBeNull();
     expect(explanationCoverage(reportOf(ID), null)).toBeNull();
+  });
+});
+
+describe("impacts", () => {
+  it("lists high impacts first and otherwise keeps the agent's order", () => {
+    const impact = (category: "api" | "data" | "security", high = false) => ({
+      category,
+      summary: category,
+      high,
+      operation_ids: [],
+      node_ids: [],
+      paths: [],
+    });
+    const report = reportOf(ID, { impacts: [impact("api"), impact("data", true), impact("security")] });
+    expect(impactsOf(report).map((i) => i.category)).toEqual(["data", "api", "security"]);
+    expect(impactsOf(null)).toEqual([]);
   });
 });

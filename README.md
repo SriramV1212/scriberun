@@ -90,8 +90,9 @@ To stop it, run `docker compose down`, adding `-v` to also delete the stored run
 
 Each prompt that changes code becomes a run. A run has two views:
 
-- **Overview:** the agent's summary and how many changed files it explains, what to review first,
-  next steps, test results and concerns.
+- **Overview:** the agent's summary and how many changed files it explains, the affected
+  operations and the parts of the system they touch (each linked to where Files explains it),
+  then what to review first, next steps, test results and concerns.
 - **Files:** every changed file in a folder tree. Each file shows what it is responsible for, what
   changed and why, then each logic change with how it worked before and after, and the files it
   works with. "Show in diff" opens the lines a logic change describes when its
