@@ -110,6 +110,46 @@ def v2_fields() -> dict[str, Any]:
     }
 
 
+def v3_fields() -> dict[str, Any]:
+    """The optional fields added in report schema version 3, valid against ``make_report``:
+    one operation explained in full with a flow, one listed briefly, and an impact."""
+    return {
+        "schema_version": 3,
+        "operations": [
+            {
+                "id": "op-1",
+                "title": "Greet a user",
+                "summary": "Empty names are rejected before a greeting is built.",
+                "why": "An empty name produced 'Hello, !'.",
+                "trigger": "greet(name)",
+                "before": ["greet formats any name"],
+                "after": ["greet checks the name", "an empty name raises ValueError"],
+                "flow": [
+                    {"source": "node-1", "target": "node-2", "action": "calls greet(name)",
+                     "phase": "both", "kind": "call", "data": "the name"},
+                    {"source": "node-2", "target": "node-1", "action": "raises ValueError",
+                     "phase": "after", "kind": "failure", "condition": "if the name is empty"},
+                    {"source": "node-2", "target": "node-2", "action": "formats the name",
+                     "phase": "before", "kind": "call"},
+                ],
+                "node_ids": ["node-2"],
+                "paths": ["greeter.py"],
+            },
+            {"id": "op-2", "title": "Run the tests", "summary": "A test covers empty names."},
+        ],
+        "impacts": [
+            {
+                "category": "business_logic",
+                "summary": "Callers passing an empty name now get an exception.",
+                "high": True,
+                "operation_ids": ["op-1"],
+                "node_ids": ["node-2"],
+                "paths": ["greeter.py"],
+            }
+        ],
+    }  # fmt: skip
+
+
 def strip_defaults(value: Any) -> Any:
     """Drop empty optional values (None, [], {}) so a served report can be compared with what
     was sent: fields the sender left out come back as empty defaults."""

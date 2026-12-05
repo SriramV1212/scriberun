@@ -37,13 +37,21 @@ export interface SourceRef {
   role: string | null;
 }
 
-/** One call or hand-off between two components, as part of a behavior change. */
+export type InteractionKind = "call" | "return" | "async" | "data" | "failure";
+
+/** One call or hand-off between two components, as part of a behavior change or operation. */
 export interface Interaction {
   source: string;
   target: string;
   action: string;
   /** "before": only before the change; "after": only after it; "both": unchanged. */
   phase: "before" | "after" | "both";
+  // Report schema 3. The API fills defaults for older reports; absent in hand-built fixtures.
+  kind?: InteractionKind;
+  /** What is passed, if it matters. */
+  data?: string | null;
+  /** When this step happens, for a branch. */
+  condition?: string | null;
 }
 
 /** A labelled dependency, read as "<this node> <label> <target>". */
@@ -80,6 +88,50 @@ export interface ReportNode {
   /** Functional area shared by related components. */
   group: string | null;
   relations: Relation[];
+  /** Report schema 3: whether the run added, changed or removed this component. */
+  status?: NodeStatus | null;
+}
+
+export type NodeStatus = "added" | "changed" | "removed" | "unchanged";
+
+/** An application operation whose behavior changed (report schema 3). */
+export interface Operation {
+  id: string;
+  title: string;
+  summary: string;
+  why: string | null;
+  trigger: string | null;
+  before: string[];
+  after: string[];
+  /** Steps between nodes in order; empty for an operation listed only briefly. */
+  flow: Interaction[];
+  node_ids: string[];
+  paths: string[];
+  uncertainties: string[];
+}
+
+export type ImpactCategory =
+  | "business_logic"
+  | "api"
+  | "security"
+  | "auth"
+  | "data"
+  | "reliability"
+  | "concurrency"
+  | "caching"
+  | "performance"
+  | "observability"
+  | "configuration"
+  | "architecture";
+
+/** How the change affects one part of the system, linked to operations, nodes or files. */
+export interface Impact {
+  category: ImpactCategory;
+  summary: string;
+  high: boolean;
+  operation_ids: string[];
+  node_ids: string[];
+  paths: string[];
 }
 
 export interface Decision {
@@ -185,6 +237,9 @@ export interface RunReport {
   invariants: string[];
   directory_notes: DirectoryNote[];
   context_files: ContextFile[];
+  // Added in report schema 3; empty for older reports.
+  operations: Operation[];
+  impacts: Impact[];
 }
 
 export interface BaselineInfo {
@@ -220,6 +275,13 @@ export interface RunUsage {
     estimated_tokens: number;
     /** Exact, but an upper bound: the same message may also hold thinking or text. */
     message_output_tokens: number;
+  } | null;
+  /** What get_run_changes answers added to the context; null when it was not called. */
+  lookups?: {
+    calls: number;
+    result_chars: number;
+    /** Estimated from the size of the answers. */
+    estimated_tokens: number;
   } | null;
 }
 

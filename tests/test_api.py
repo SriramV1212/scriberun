@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import FIXTURES, make_submission, strip_defaults, v2_fields
+from conftest import FIXTURES, make_submission, strip_defaults, v2_fields, v3_fields
 from scriberun.api.app import create_app
 from scriberun.api.config import Settings
 from test_schemas import explained
@@ -139,13 +139,38 @@ def test_relations_and_interactions_round_trip_and_are_checked(client: TestClien
     assert served["nodes"][0]["group"] == "Greeting"
     assert served["nodes"][0]["relations"] == [{"target": "node-2", "label": "exports"}]
     assert served["nodes"][1]["source_refs"][0]["role"] == "Holds the validation branch."
+    # Fields added in version 3 come back with their defaults.
     assert served["behavior_changes"][0]["interactions"] == [
-        {"source": "node-1", "target": "node-2", "action": "calls greet(name)", "phase": "both"}
+        {
+            "source": "node-1",
+            "target": "node-2",
+            "action": "calls greet(name)",
+            "phase": "both",
+            "kind": "call",
+            "data": None,
+            "condition": None,
+        }
     ]
 
     report["run_id"] = str(uuid.uuid4())
     report["behavior_changes"][0]["interactions"][0]["target"] = "ghost"
     assert client.post("/api/reports", json=submission).status_code == 422
+
+
+def test_version_3_reports_round_trip_and_references_are_checked(client: TestClient) -> None:
+    run_id = uuid.uuid4()
+    submission = make_submission(run_id, **{**v2_fields(), **v3_fields()})
+    assert client.post("/api/reports", json=submission).status_code == 200
+    served = client.get(f"/api/runs/{run_id}").json()["report"]
+    assert served["schema_version"] == 3
+    assert strip_defaults(served["operations"]) == strip_defaults(
+        submission["report"]["operations"]
+    )
+    assert served["impacts"][0]["operation_ids"] == ["op-1"]
+
+    broken = make_submission(**v3_fields())
+    broken["report"]["impacts"][0]["operation_ids"] = ["op-missing"]
+    assert client.post("/api/reports", json=broken).status_code == 422
 
 
 def test_ingest_is_idempotent_and_latest_report_wins(client: TestClient) -> None:

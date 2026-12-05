@@ -48,6 +48,32 @@ function push<K, V>(map: Map<K, V[]>, key: K, value: V) {
   }
 }
 
+/**
+ * The report's before/after comparisons for the current views: the older `behavior_changes`, plus
+ * every operation (report schema 3) that has before/after steps or a flow. Operations listed only
+ * by title and summary are not comparisons. Interim bridge until the Review view shows operations.
+ */
+export function comparisonsOf(report: RunReport): BehaviorChange[] {
+  const seen = new Set(report.behavior_changes.map((change) => change.id));
+  const fromOperations = (report.operations ?? [])
+    .filter((op) => (op.before.length || op.after.length || op.flow.length) && !seen.has(op.id))
+    .map(
+      (op): BehaviorChange => ({
+        id: op.id,
+        title: op.title,
+        description: op.why ? `${op.summary} ${op.why}` : op.summary,
+        representation: "flow",
+        before_steps: op.before,
+        after_steps: op.after,
+        uncertainties: op.uncertainties,
+        node_ids: op.node_ids,
+        interactions: op.flow,
+        paths: op.paths,
+      }),
+    );
+  return [...report.behavior_changes, ...fromOperations];
+}
+
 export function indexReport(report: RunReport | null): ReportIndex {
   const index: ReportIndex = {
     noteByPath: new Map(),
@@ -75,7 +101,8 @@ export function indexReport(report: RunReport | null): ReportIndex {
   for (const item of report.review_guide.items) push(index.itemsByPath, item.path, item);
   for (const dir of report.directory_notes) index.dirByPath.set(dir.path.replace(/\/+$/, ""), dir);
   for (const context of report.context_files) index.contextByPath.set(context.path, context);
-  for (const change of report.behavior_changes) {
+  const comparisons = comparisonsOf(report);
+  for (const change of comparisons) {
     index.changesById.set(change.id, change);
     for (const path of change.paths) push(index.changesByPath, path, change);
   }
@@ -83,7 +110,7 @@ export function indexReport(report: RunReport | null): ReportIndex {
     index.nodeById.set(node.id, node);
     for (const ref of node.source_refs) push(index.nodesByPath, ref.path, node);
   }
-  for (const change of report.behavior_changes) {
+  for (const change of comparisons) {
     for (const id of change.node_ids) push(index.changesByNode, id, change);
     for (const step of change.interactions) {
       push(index.changesByNode, step.source, change);
@@ -311,13 +338,14 @@ export function reportedPaths(report: RunReport | null): string[] {
   if (!report) return [];
   const paths = new Set<string>();
   for (const node of report.nodes) node.source_refs.forEach((ref) => paths.add(ref.path));
-  for (const change of report.behavior_changes) change.paths.forEach((path) => paths.add(path));
+  for (const change of comparisonsOf(report)) change.paths.forEach((path) => paths.add(path));
   return [...paths];
 }
 
 /** Behavior changes that point at no file, so Changes cannot show them next to one. */
 export function unattachedChanges(report: RunReport | null, index: ReportIndex): BehaviorChange[] {
-  return (report?.behavior_changes ?? []).filter((change) => pathsForChange(index, change).length === 0);
+  if (!report) return [];
+  return comparisonsOf(report).filter((change) => pathsForChange(index, change).length === 0);
 }
 
 export const UNGROUPED = "Other files";

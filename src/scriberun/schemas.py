@@ -1,13 +1,25 @@
-"""Run-report schema (versions 1 and 2), shared by the MCP adapter and the API server.
+"""Run-report schema (versions 1 to 3), shared by the MCP adapter and the API server.
 
 The report is written by Claude Code at task completion. It is a *model claim*, not observed
 evidence: the server stores it verbatim after validation and never presents it as verified
 behavior. Every field is bounded so a report cannot be used to push unbounded data into storage.
+The format does not depend on who produces it, so another analysis producer could fill it later.
 
-Version 2 only adds optional fields (review guidance, per-file explanations with their logic
-changes, folder notes, unchanged context files, invariants, component groups and labelled
-relations, and the interactions behind a behavior change), so every stored version 1 report is
-still a valid report. Version 2 has not been released, so it is extended rather than bumped.
+Each version only adds optional fields, so every stored report of an earlier version is still
+valid:
+
+* Version 2: review guidance, per-file explanations with their logic changes, folder notes,
+  unchanged context files, invariants, component groups and labelled relations, and the
+  interactions behind a behavior change.
+* Version 3: affected application ``operations`` (before/after and a flow between nodes),
+  system ``impacts`` by category, a ``status`` per node, and the kind, data and condition of each
+  flow step. Operations, impacts, nodes and files refer to each other by id and path, so the
+  Overview, Review and Files views reuse the same facts instead of repeating them.
+
+Fields that version 3 replaced (``behavior_changes``, ``review_guide.start_here``,
+``Node.related_node_ids``) and ``schema_version`` are still accepted and stored, but are left out
+of the JSON schema Claude sees (``SkipJsonSchema``), so they cost no context and are not offered
+to new reports.
 """
 
 from __future__ import annotations
@@ -25,8 +37,9 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic.json_schema import SkipJsonSchema
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 # Identifiers are short slugs so the UI can use them as stable keys and diagram node names.
 _SLUG_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
@@ -206,11 +219,8 @@ class ReviewGuide(_Strict):
         max_length=8,
         description="By consequence, not size; most important first. Empty if trivial.",
     )
-    start_here: list[ReviewFocus] = Field(
-        default_factory=list,
-        max_length=8,
-        description="Older form of review priorities. Prefer 'items'.",
-    )
+    # Older form of review priorities (version 2), replaced by ``items``.
+    start_here: SkipJsonSchema[list[ReviewFocus]] = Field(default_factory=list, max_length=8)
     next_actions: list[Step] = Field(
         default_factory=list,
         max_length=10,
@@ -218,8 +228,11 @@ class ReviewGuide(_Strict):
     )
 
 
+InteractionKind = Literal["call", "return", "async", "data", "failure"]
+
+
 class Interaction(_Strict):
-    """One call or hand-off between two nodes, as part of a behavior change."""
+    """One call or hand-off between two nodes, as part of a behavior change or an operation."""
 
     source: Slug = Field(description="Id of the node that acts.")
     target: Slug = Field(description="Id of the node it calls, reads from or passes data to.")
@@ -228,9 +241,23 @@ class Interaction(_Strict):
         default="after",
         description="'before': only before the change; 'after': only after it; 'both': unchanged.",
     )
+    # Added in version 3.
+    kind: InteractionKind = Field(
+        default="call",
+        description=(
+            "call: request or call; return: response; async: message, event or background work; "
+            "data: reads or writes stored data; failure: error path."
+        ),
+    )
+    data: Step | None = Field(default=None, description="What is passed, if it matters.")
+    condition: Step | None = Field(
+        default=None, description="When this step happens, for a branch, e.g. 'if already seen'."
+    )
 
 
 class BehaviorChange(_Strict):
+    """Older form of a before/after comparison. Version 3 producers use ``operations``."""
+
     id: Slug = Field(description="Stable identifier, e.g. 'change-1'.")
     title: Label
     description: Text = Field(
@@ -263,7 +290,83 @@ class BehaviorChange(_Strict):
     )
 
 
+class Operation(_Strict):
+    """An application operation whose behavior changed, e.g. 'Process a payment event'."""
+
+    id: Slug = Field(description="Stable identifier, e.g. 'op-1'.")
+    title: Label = Field(description="The operation as a user or caller knows it.")
+    summary: Note = Field(description="What changed in it, specifically.")
+    why: Note | None = Field(default=None, description="Why, if known and not obvious.")
+    trigger: Step | None = Field(
+        default=None, description="What starts it, e.g. 'POST /payments' or 'a queue message'."
+    )
+    before: list[Step] = Field(
+        default_factory=list,
+        max_length=20,
+        description="How it worked before, in order. Empty for a new operation or if unknown.",
+    )
+    after: list[Step] = Field(default_factory=list, max_length=20, description="How it works now.")
+    flow: list[Interaction] = Field(
+        default_factory=list,
+        max_length=40,
+        description=(
+            "Steps between nodes in order, including unchanged nodes needed to follow it, "
+            "branches, async hand-offs and failure paths. Only what the code shows."
+        ),
+    )
+    node_ids: list[Slug] = Field(
+        default_factory=list, max_length=20, description="Nodes involved, if not all in flow."
+    )
+    paths: list[RepoPath] = Field(
+        default_factory=list, max_length=20, description="Files that implement the change."
+    )
+    uncertainties: list[Note] = Field(default_factory=list, max_length=10)
+
+
+ImpactCategory = Literal[
+    "business_logic",
+    "api",
+    "security",
+    "auth",
+    "data",
+    "reliability",
+    "concurrency",
+    "caching",
+    "performance",
+    "observability",
+    "configuration",
+    "architecture",
+]
+_IMPACT_HELP = (
+    "business_logic: rules, calculations, correctness. api: contracts callers rely on "
+    "(endpoints, request/response, public functions, CLI). security: validation, secrets, "
+    "exposure. auth: who may do what. data: stored data, schema, queries, transactions. "
+    "reliability: errors, retries, timeouts. concurrency: parallel access, ordering. caching: "
+    "cached or stale state. performance: speed, resource use. observability: logs, metrics, "
+    "traces. configuration: settings, build, deployment. architecture: module boundaries, "
+    "dependencies."
+)
+
+
+class Impact(_Strict):
+    """How the change affects one part of the system. Only for categories really affected."""
+
+    category: ImpactCategory = Field(description=_IMPACT_HELP)
+    summary: Note = Field(description="What is affected and how, specifically.")
+    high: bool = Field(
+        default=False, description="Only for real risks to correctness, security or data."
+    )
+    operation_ids: list[Slug] = Field(default_factory=list, max_length=6)
+    node_ids: list[Slug] = Field(default_factory=list, max_length=10)
+    paths: list[RepoPath] = Field(
+        default_factory=list,
+        max_length=10,
+        description="Link each impact to at least one operation, node or file.",
+    )
+
+
 NodeKind = Literal["function", "method", "class", "component", "module", "service", "other"]
+NodeStatus = Literal["added", "changed", "removed", "unchanged"]
 
 
 class Relation(_Strict):
@@ -282,9 +385,8 @@ class Node(_Strict):
     name: Label
     responsibility: Text
     behavior_change: Text = Field(description="What changed in this node, or 'unchanged'.")
-    related_node_ids: list[Slug] = Field(
-        default_factory=list, max_length=30, description="Immediate dependencies / dependents."
-    )
+    # Unlabelled links (versions 1 and 2), replaced by ``relations``.
+    related_node_ids: SkipJsonSchema[list[Slug]] = Field(default_factory=list, max_length=30)
     source_refs: list[SourceRef] = Field(default_factory=list, max_length=20)
     group: GroupName | None = Field(
         default=None,
@@ -293,7 +395,10 @@ class Node(_Strict):
     relations: list[Relation] = Field(
         default_factory=list,
         max_length=20,
-        description="Labelled dependencies on other nodes. Prefer this to related_node_ids.",
+        description="Labelled dependencies on other nodes.",
+    )
+    status: NodeStatus | None = Field(
+        default=None, description="Whether this run added, changed or removed it."
     )
 
 
@@ -317,12 +422,20 @@ class Verification(_Strict):
 
 
 class RunReport(_Strict):
-    schema_version: Literal[1, 2] = SCHEMA_VERSION
+    # Set by the producer's ScribeRun version; Claude never needs to send it.
+    schema_version: SkipJsonSchema[Literal[1, 2, 3]] = SCHEMA_VERSION
     run_id: UUID = Field(description="The run id given in the ScribeRun instruction.")
     task_status: Literal["completed", "incomplete", "failed", "unknown"]
     summary: Text = Field(description="What was implemented or attempted.")
-    behavior_changes: list[BehaviorChange] = Field(default_factory=list, max_length=25)
-    nodes: list[Node] = Field(default_factory=list, max_length=100)
+    # Older form of before/after comparisons (versions 1 and 2), replaced by ``operations``.
+    behavior_changes: SkipJsonSchema[list[BehaviorChange]] = Field(
+        default_factory=list, max_length=25
+    )
+    nodes: list[Node] = Field(
+        default_factory=list,
+        max_length=100,
+        description="Components that operations, impacts and flows refer to by id.",
+    )
     decisions: list[Decision] = Field(default_factory=list, max_length=25)
     verification: list[Verification] = Field(default_factory=list, max_length=25)
     incomplete_work: list[Note] = Field(default_factory=list, max_length=25)
@@ -349,10 +462,21 @@ class RunReport(_Strict):
         max_length=10,
         description="Unchanged files you already read that explain how the change works.",
     )
+    # Added in version 3.
+    operations: list[Operation] = Field(
+        default_factory=list,
+        max_length=12,
+        description=(
+            "Affected application operations, most significant first. Detail the most "
+            "significant (about six); give the others a title and summary only."
+        ),
+    )
+    impacts: list[Impact] = Field(default_factory=list, max_length=12)
 
     @model_validator(mode="after")
     def _check_references(self) -> RunReport:
         _require_unique([c.id for c in self.behavior_changes], "behavior_changes")
+        _require_unique([o.id for o in self.operations], "operations")
         _require_unique([n.id for n in self.nodes], "nodes")
         _require_unique([f.path for f in self.file_notes], "file_notes")
         _require_unique([d.path for d in self.directory_notes], "directory_notes")
@@ -392,9 +516,41 @@ class RunReport(_Strict):
                             f"behavior change '{change.id}' has an interaction with unknown "
                             f"node '{node_id}'"
                         )
+        self._check_operations(set(parents))
         for node_id in parents:
             _require_acyclic(node_id, parents)
         return self
+
+    def _check_operations(self, node_ids: set[str]) -> None:
+        for operation in self.operations:
+            for node_id in operation.node_ids:
+                if node_id not in node_ids:
+                    raise ValueError(
+                        f"operation '{operation.id}' references unknown node '{node_id}'"
+                    )
+            for step in operation.flow:
+                for node_id in (step.source, step.target):
+                    if node_id not in node_ids:
+                        raise ValueError(
+                            f"operation '{operation.id}' has a flow step with unknown node "
+                            f"'{node_id}'"
+                        )
+        operation_ids = {o.id for o in self.operations}
+        for impact in self.impacts:
+            if not (impact.operation_ids or impact.node_ids or impact.paths):
+                raise ValueError(
+                    f"impact '{impact.category}' must reference an operation, node or path"
+                )
+            for operation_id in impact.operation_ids:
+                if operation_id not in operation_ids:
+                    raise ValueError(
+                        f"impact '{impact.category}' references unknown operation '{operation_id}'"
+                    )
+            for node_id in impact.node_ids:
+                if node_id not in node_ids:
+                    raise ValueError(
+                        f"impact '{impact.category}' references unknown node '{node_id}'"
+                    )
 
 
 def _require_unique(ids: list[str], what: str) -> None:

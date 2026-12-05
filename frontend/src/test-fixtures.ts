@@ -59,6 +59,8 @@ export function reportOf(runId: string, overrides: Partial<RunReport> = {}): Run
     invariants: [],
     directory_notes: [],
     context_files: [],
+    operations: [],
+    impacts: [],
     ...overrides,
   };
 }

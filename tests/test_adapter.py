@@ -114,8 +114,8 @@ async def test_record_run_posts_report_and_repository(posted: list[dict[str, Any
 async def test_tool_input_schema_exposes_report_shape() -> None:
     async with Client(build_server("http://127.0.0.1:8000", REPO)) as client:
         tools = (await client.list_tools()).tools
-    assert [t.name for t in tools] == ["record_run"]
-    schema = tools[0].input_schema
+    assert sorted(t.name for t in tools) == ["get_run_changes", "record_run"]
+    schema = next(t for t in tools if t.name == "record_run").input_schema
     assert set(schema["required"]) == {"run_id", "report"}
     assert "task_status" in str(schema)
     # Version 2 fields are offered to the model, and none of them is required.
@@ -123,7 +123,11 @@ async def test_tool_input_schema_exposes_report_shape() -> None:
     assert {"review_guide", "file_notes", "invariants"} <= set(report_schema["properties"])
     assert set(report_schema["required"]) == {"run_id", "task_status", "summary"}
     assert {"group", "relations"} <= set(schema["$defs"]["Node"]["properties"])
-    assert "interactions" in schema["$defs"]["BehaviorChange"]["properties"]
+    # Fields replaced in version 3 are hidden from Claude (still accepted by the backend).
+    assert "BehaviorChange" not in schema["$defs"] and "ReviewFocus" not in schema["$defs"]
+    assert not {"behavior_changes", "schema_version"} & set(report_schema["properties"])
+    assert "related_node_ids" not in schema["$defs"]["Node"]["properties"]
+    assert "start_here" not in schema["$defs"]["ReviewGuide"]["properties"]
     assert "role" in schema["$defs"]["SourceRef"]["properties"]
     # File-level explanations: logic changes linked to the diff by snippets, not line numbers.
     assert {"directory_notes", "context_files"} <= set(report_schema["properties"])
@@ -136,6 +140,23 @@ async def test_tool_input_schema_exposes_report_shape() -> None:
     assert set(logic["required"]) == {"title", "after"}
     assert not {"line", "lines", "line_number", "start_line"} & set(logic["properties"])
     assert "items" in schema["$defs"]["ReviewGuide"]["properties"]
+    # Version 3: operations and impacts that share ids with nodes, all optional.
+    assert {"operations", "impacts"} <= set(report_schema["properties"])
+    operation = schema["$defs"]["Operation"]
+    assert set(operation["required"]) == {"id", "title", "summary"}
+    assert {"before", "after", "flow", "node_ids", "paths"} <= set(operation["properties"])
+    assert {"kind", "data", "condition"} <= set(schema["$defs"]["Interaction"]["properties"])
+    assert "status" in schema["$defs"]["Node"]["properties"]
+    assert set(schema["$defs"]["Impact"]["required"]) == {"category", "summary"}
+
+
+async def test_get_run_changes_schema_needs_only_the_run_id() -> None:
+    async with Client(build_server("http://127.0.0.1:8000", REPO)) as client:
+        tools = (await client.list_tools()).tools
+    tool = next(t for t in tools if t.name == "get_run_changes")
+    assert tool.input_schema["required"] == ["run_id"]
+    assert set(tool.input_schema["properties"]) == {"run_id", "path", "part"}
+    assert "optional" in (tool.description or "").lower()
 
 
 def test_instructions_state_the_reporting_principles() -> None:
@@ -143,11 +164,21 @@ def test_instructions_state_the_reporting_principles() -> None:
     for phrase in (
         "significance, not by lines changed",
         "frontend versus backend",
+        "frontend changes are not cosmetic",
         "authentication",
         "idempotency",
         "never leave a significant change out",
         "one short line",
         "context_files",
+        "get_run_changes is optional",
+        "skip it when you already know your changes",
+        "account for every observed changed file",
+        "about six",
+        "title and summary only",
+        "analysis incomplete:",
+        "never fetch a file list or diff already in your context",
+        "unchanged nodes",
+        "failure paths",
     ):
         assert phrase in text, phrase
 
@@ -199,3 +230,164 @@ async def test_api_errors_are_surfaced(
     run_id = str(uuid.uuid4())
     is_error, text = await call_record_run({"run_id": run_id, "report": make_report(run_id)})
     assert is_error and expected in text
+
+
+# -- get_run_changes -----------------------------------------------------------------------------
+
+RUN_ID = "11111111-1111-4111-8111-111111111111"
+DIFF = "--- a/greeter.py\n+++ b/greeter.py\n@@ -1,2 +1,4 @@\n+    if not n:\n"
+
+
+def run_detail(**fields: Any) -> dict[str, Any]:
+    return {
+        "run_id": RUN_ID,
+        "state": "stopped",
+        "repository": {"id": "x", "name": "sample-repo", "path": REPO.path},
+        "prompt": "SECRET PROMPT",
+        **fields,
+    }
+
+
+FILES = {
+    "files": [
+        {
+            "path": "greeter.py",
+            "change_type": "modified",
+            "content": "text",
+            "additions": 2,
+            "deletions": 0,
+            "diff_truncated": False,
+            "has_diff": True,
+            "updated_at": "2026-12-04T10:00:00Z",
+        },
+        {
+            "path": "logo.png",
+            "change_type": "added",
+            "content": "binary",
+            "additions": 0,
+            "deletions": 0,
+            "diff_truncated": False,
+            "has_diff": False,
+            "updated_at": "2026-12-04T10:00:00Z",
+        },
+    ],
+    "total_changed": 2,
+    "truncated": False,
+    "taken_at": "2026-12-04T10:00:00Z",
+}
+
+
+@pytest.fixture
+def api(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """A fake read API: maps URL paths (and the path query) to responses, records requests."""
+    state: dict[str, Any] = {
+        "run": run_detail(),
+        "files": FILES,
+        "diffs": {"greeter.py": {**FILES["files"][0], "diff": DIFF}},
+        "requests": [],
+    }
+
+    def fake_get(url: str, params: dict[str, str] | None = None, **_: Any) -> FakeResponse:
+        path = url.removeprefix("http://127.0.0.1:8000")
+        state["requests"].append((path, params))
+        if path == f"/api/runs/{RUN_ID}":
+            return FakeResponse(200, state["run"]) if state["run"] else FakeResponse(404, {})
+        if path == f"/api/runs/{RUN_ID}/files":
+            return FakeResponse(200, state["files"])
+        if path == f"/api/runs/{RUN_ID}/files/diff":
+            found = state["diffs"].get((params or {}).get("path"))
+            return FakeResponse(200, found) if found else FakeResponse(404, {})
+        return FakeResponse(404, {})
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    return state
+
+
+async def call_changes(arguments: dict[str, Any]) -> tuple[bool, str]:
+    async with Client(build_server("http://127.0.0.1:8000", REPO)) as client:
+        result = await client.call_tool("get_run_changes", arguments)
+    return bool(result.is_error), "".join(getattr(c, "text", "") for c in result.content)
+
+
+async def test_without_a_path_it_lists_files_without_diffs(api: dict[str, Any]) -> None:
+    is_error, text = await call_changes({"run_id": RUN_ID})
+    assert not is_error, text
+    assert "M greeter.py +2 -0" in text
+    assert "A logo.png +0 -0 [binary file, no diff]" in text
+    assert "if not n" not in text, "no diff text in the list"
+    assert "SECRET PROMPT" not in text
+    assert [p for p, _ in api["requests"]] == [f"/api/runs/{RUN_ID}", f"/api/runs/{RUN_ID}/files"]
+
+
+async def test_with_a_path_it_returns_that_files_diff(api: dict[str, Any]) -> None:
+    is_error, text = await call_changes({"run_id": RUN_ID, "path": "greeter.py"})
+    assert not is_error, text
+    assert text.startswith("greeter.py: modified, +2 -0.")
+    assert "+    if not n:" in text
+    assert api["requests"][-1] == (f"/api/runs/{RUN_ID}/files/diff", {"path": "greeter.py"})
+
+
+async def test_large_diffs_are_read_part_by_part(api: dict[str, Any]) -> None:
+    body = "".join(f"+line {i} {'x' * 80}\n" for i in range(1500))
+    api["diffs"]["greeter.py"]["diff"] = "@@ -1 +1,1500 @@\n" + body
+    _, first = await call_changes({"run_id": RUN_ID, "path": "greeter.py"})
+    assert "Part 1 of 4." in first and "part=2" in first
+    assert len(first.encode()) < 41_000
+    _, second = await call_changes({"run_id": RUN_ID, "path": "greeter.py", "part": 2})
+    assert "Part 2 of 4." in second and "(continuing @@ -1 +1,1500 @@)" in second
+    is_error, text = await call_changes({"run_id": RUN_ID, "path": "greeter.py", "part": 5})
+    assert is_error and "has 4 part(s)" in text
+
+
+async def test_a_file_without_a_captured_diff_says_why(api: dict[str, Any]) -> None:
+    api["diffs"]["logo.png"] = {**FILES["files"][1], "diff": None}
+    is_error, text = await call_changes({"run_id": RUN_ID, "path": "logo.png"})
+    assert not is_error
+    assert "No diff is available: binary file, no diff." in text
+
+
+async def test_a_path_outside_the_observed_changes_is_an_error(api: dict[str, Any]) -> None:
+    is_error, text = await call_changes({"run_id": RUN_ID, "path": "other.py"})
+    assert is_error and "not among the observed changed files" in text
+
+
+@pytest.mark.parametrize("path", ["/etc/passwd", "../secrets.txt", "~/x"])
+async def test_paths_must_be_repository_relative(api: dict[str, Any], path: str) -> None:
+    is_error, _ = await call_changes({"run_id": RUN_ID, "path": path})
+    assert is_error
+    assert not any(p.endswith("/files/diff") for p, _ in api["requests"]), "never looked up"
+
+
+async def test_an_unknown_run_is_an_error(api: dict[str, Any]) -> None:
+    api["run"] = None
+    is_error, text = await call_changes({"run_id": RUN_ID})
+    assert is_error and "has no run" in text
+
+
+async def test_a_run_of_another_repository_is_never_read(api: dict[str, Any]) -> None:
+    api["run"] = run_detail(repository={"id": "y", "name": "other", "path": "/work/other"})
+    for arguments in ({"run_id": RUN_ID}, {"run_id": RUN_ID, "path": "greeter.py"}):
+        is_error, text = await call_changes(arguments)
+        assert is_error and "another repository" in text
+    assert [p for p, _ in api["requests"]] == [f"/api/runs/{RUN_ID}"] * 2, "no files fetched"
+
+
+async def test_earlier_runs_of_the_same_repository_can_be_read(api: dict[str, Any]) -> None:
+    api["run"] = run_detail(state="stopped")
+    is_error, text = await call_changes({"run_id": RUN_ID})
+    assert not is_error and "Final capture at" in text
+
+
+async def test_an_unreachable_api_is_a_clear_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*_: Any, **__: Any) -> None:
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr(httpx, "get", boom)
+    is_error, text = await call_changes({"run_id": RUN_ID})
+    assert is_error and "not reachable" in text
+
+
+async def test_an_api_error_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(httpx, "get", lambda *_, **__: FakeResponse(500, None))
+    is_error, text = await call_changes({"run_id": RUN_ID})
+    assert is_error and "HTTP 500" in text

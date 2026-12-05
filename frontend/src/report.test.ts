@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   alignSteps,
   changesForPath,
+  comparisonsOf,
   explainedChanges,
   fileEntries,
   fileLinks,
@@ -91,6 +92,48 @@ describe("report index", () => {
     const empty = indexReport(null);
     expect(empty.noteByPath.size).toBe(0);
     expect(changesForPath(empty, "a.py")).toEqual([]);
+  });
+});
+
+describe("comparisons from report schema 3 operations", () => {
+  const operation = {
+    id: "op-1",
+    title: "Process a payment event",
+    summary: "Each event is applied at most once.",
+    why: "Redelivery charged twice.",
+    trigger: null,
+    before: ["applies every event"],
+    after: ["skips seen events"],
+    flow: [{ source: "consumer", target: "repo", action: "records the id", phase: "after" as const }],
+    node_ids: [],
+    paths: ["app/consumer.py"],
+    uncertainties: [],
+  };
+  const brief = { ...operation, id: "op-2", title: "Clean up", before: [], after: [], flow: [], paths: ["app/job.py"] };
+
+  it("turns detailed operations into comparisons attached to their files", () => {
+    const report = reportOf(ID, { operations: [operation, brief] });
+    const index = indexReport(report);
+    const [change] = comparisonsOf(report);
+    expect(change).toMatchObject({
+      id: "op-1",
+      description: "Each event is applied at most once. Redelivery charged twice.",
+      before_steps: ["applies every event"],
+      after_steps: ["skips seen events"],
+      interactions: operation.flow,
+    });
+    expect(index.changesByPath.get("app/consumer.py")?.map((c) => c.id)).toEqual(["op-1"]);
+    expect(index.changesByNode.get("repo")?.map((c) => c.id)).toEqual(["op-1"]);
+  });
+
+  it("leaves operations listed only by title and summary out of the comparisons", () => {
+    expect(comparisonsOf(reportOf(ID, { operations: [brief] }))).toEqual([]);
+  });
+
+  it("keeps older behavior changes first and never duplicates an id", () => {
+    const report = reportOf(ID, { behavior_changes: [changeOf("op-1")], operations: [operation] });
+    expect(comparisonsOf(report).map((c) => c.id)).toEqual(["op-1"]);
+    expect(comparisonsOf(report)[0].title).not.toBe("Process a payment event");
   });
 });
 

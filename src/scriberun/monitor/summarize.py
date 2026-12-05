@@ -20,7 +20,7 @@ READ_ONLY_TOOLS = frozenset(
     {
         "Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "TodoWrite", "TaskCreate",
         "TaskUpdate", "TaskList", "TaskGet", "ToolSearch", "AskUserQuestion", "Skill",
-        "mcp__scriberun__record_run",
+        "mcp__scriberun__record_run", "mcp__scriberun__get_run_changes",
     }
 )  # fmt: skip
 _PATH_TOOLS = frozenset({"Read", "Edit", "Write", "MultiEdit", "NotebookEdit"})
