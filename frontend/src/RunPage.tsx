@@ -3,17 +3,19 @@
  * in the sidebar: Overview and Files. Run data, changed files and activity are loaded once here
  * and shared, so the views can link to each other without refetching.
  */
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { fetchRun, fetchRunEvents, fetchRunFiles } from "./api";
+import { testStatusOf, TestStatusButton } from "./Checks";
+import { DetailsPanel } from "./DetailsPanel";
 import { Files } from "./Files";
-import { formatAbsolute, formatRelative, stateLabel, stateNote, statusLabel, titleFromSummary } from "./format";
+import { formatAbsolute, formatRelative, runTitleOf } from "./format";
 import { useDocumentTitle, useHotkeys, usePolling } from "./hooks";
 import { Overview } from "./Overview";
 import { indexReport, observedChecks } from "./report";
 import { navigate, runHref, useLinkHandler, VIEWS, type Route, type View } from "./route";
 import { SidebarSlot } from "./Shell";
-import { Kbd, LineCounts, Notice, taskTone } from "./ui";
+import { Kbd, LineCounts, Notice, RunStatus, runStatusOf } from "./ui";
 import type { EventList, FileList, RunDetail } from "./types";
 
 const NO_FILES: FileList = { files: [], total_changed: 0, truncated: false, taken_at: null };
@@ -24,51 +26,9 @@ const VIEW_LABELS: Record<View, string> = {
   files: "Files",
 };
 
-/**
- * The report has no task title of its own, so use the first sentence of its summary; without a
- * report fall back to the observed prompt.
- */
+/** The report's title, else one derived from its summary or, without a report, the prompt. */
 function runTitle(run: RunDetail): string {
-  if (run.report) return titleFromSummary(run.report.summary);
-  if (run.prompt) return titleFromSummary(run.prompt);
-  return "Analysis unavailable";
-}
-
-const STATE_TONES: Record<string, string> = {
-  running: "live",
-  interrupted: "warn",
-  errored: "bad",
-  stale: "warn",
-};
-
-/**
- * One status, not two pills. A normal stop is not worth a word, so the observed state appears only
- * while running or when the run ended abnormally. The task status is the agent's claim, and its
- * tooltip says so; without a report a stopped run reads "Analysis unavailable".
- */
-function RunStatus({ run }: { run: RunDetail }) {
-  const stateTone = STATE_TONES[run.state];
-  const reported = run.report_status !== "missing";
-  return (
-    <>
-      {stateTone && (
-        <span className={`status status--${stateTone}`} title={stateNote(run.state, run.stop_reason)}>
-          {stateLabel(run.state)}
-        </span>
-      )}
-      {reported ? (
-        <span className={`status status--${taskTone(run.task_status)}`} title="Task status reported by the agent">
-          {statusLabel(run.task_status)}
-        </span>
-      ) : (
-        run.state !== "running" && (
-          <span className="status status--warn" title="The agent did not send a report for this run.">
-            Analysis unavailable
-          </span>
-        )
-      )}
-    </>
-  );
+  return runTitleOf({ title: run.report?.title, summary: run.report?.summary ?? null, prompt: run.prompt }).title;
 }
 
 /**
@@ -139,15 +99,30 @@ function Workspace({ run, route, title }: { run: RunDetail; route: Route; title:
   const view = route.view;
   const onLink = useLinkHandler();
 
+  // The Details panel is part of the address, so it can be linked and survives a reload.
+  const details = route.params.details === "1";
+  const paramsRef = useRef(route.params);
+  paramsRef.current = route.params;
+  const setDetails = useCallback(
+    (next: boolean | ((open: boolean) => boolean)) => {
+      const open = typeof next === "function" ? next(paramsRef.current.details === "1") : next;
+      navigate(runHref(run.run_id, view, { ...paramsRef.current, details: open ? "1" : null }), { replace: true });
+    },
+    [run.run_id, view],
+  );
+  const closeDetails = useCallback(() => setDetails(false), [setDetails]);
   useHotkeys({
     "1": () => navigate(runHref(run.run_id, "overview")),
     "2": () => navigate(runHref(run.run_id, "files")),
+    d: () => setDetails((open) => !open),
   });
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [run.run_id, view]);
 
-  const failedTests = observedChecks(events.data?.events ?? []).failedTests;
+  const eventList = events.data?.events;
+  const checks = useMemo(() => observedChecks(eventList ?? []), [eventList]);
+  const tests = testStatusOf(run, checks, events.data ? "ready" : events.error ? "error" : "loading");
   const counts: Partial<Record<View, number>> = {
     files: observed ? run.files_changed : undefined,
   };
@@ -159,40 +134,70 @@ function Workspace({ run, route, title }: { run: RunDetail; route: Route; title:
     <>
       <ViewNav runId={run.run_id} view={view} counts={counts} onFiles={setFilesSlot} />
       <div className="run-head">
-        <h1 className="page-title run-head__title">{title}</h1>
-        <p className="run-head__meta" aria-label="Run status">
-          <RunStatus run={run} />
-          {/* On Files the repository is already established; the overview keeps it. */}
-          {view !== "files" && <span>{run.repository.name}</span>}
-          {observed ? (
+        <div className="run-head__text">
+          <h1 className="page-title run-head__title">{title}</h1>
+          <p className="run-head__meta" aria-label="Run status">
+            <RunStatus status={runStatusOf(run)} />
+            {/* On Files the repository is already established; the overview keeps it. */}
+            {view !== "files" && <span>{run.repository.name}</span>}
+            {observed ? (
+              <span>
+                <a href={runHref(run.run_id, "files")} onClick={onLink}>
+                  {run.files_changed === 1 ? "1 file changed" : `${run.files_changed} files changed`}
+                </a>
+                {fileList.length > 0 && (
+                  <>
+                    {" "}
+                    <LineCounts additions={additions} deletions={deletions} />
+                  </>
+                )}
+              </span>
+            ) : null}
+            {run.stopped_at ? (
+              <time dateTime={run.stopped_at} title={`${run.state === "stopped" ? "Finished" : "Ended"} ${formatAbsolute(run.stopped_at)}`}>
+                {run.state === "stopped" ? "Finished" : "Ended"} {formatRelative(run.stopped_at)}
+              </time>
+            ) : (
+              <time dateTime={run.created_at} title={`Started ${formatAbsolute(run.created_at)}`}>
+                Started {formatRelative(run.created_at)}
+              </time>
+            )}
             <span>
-              <a href={runHref(run.run_id, "files")} onClick={onLink}>
-                {run.files_changed === 1 ? "1 file changed" : `${run.files_changed} files changed`}
-              </a>
-              {fileList.length > 0 && (
-                <>
-                  {" "}
-                  <LineCounts additions={additions} deletions={deletions} />
-                </>
-              )}
+              <TestStatusButton status={tests} onOpen={() => setDetails(true)} />
             </span>
-          ) : (
-            <span title="No activity was observed for this run.">Report only</span>
-          )}
-          {failedTests > 0 && (
-            <span className="text-bad">
-              {failedTests === 1 ? "1 observed test run failed" : `${failedTests} observed test runs failed`}
-            </span>
-          )}
-          <time dateTime={run.created_at} title={formatAbsolute(run.created_at)}>
-            {formatRelative(run.created_at)}
-          </time>
-        </p>
+          </p>
+        </div>
+        <button
+          type="button"
+          className="run-head__details"
+          aria-label="Details"
+          aria-expanded={details}
+          aria-keyshortcuts="d"
+          title="Prompt, tests, activity, run details and raw report (d)"
+          onClick={() => setDetails(true)}
+        >
+          <svg className="icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true" focusable="false">
+            <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+            <path d="M10 2.5v11" />
+          </svg>
+          <span className="run-head__details-label">Details</span>
+          <Kbd>d</Kbd>
+        </button>
       </div>
+      {details && (
+        <DetailsPanel run={run} events={events.data} eventsError={events.error} checks={checks} onClose={closeDetails} />
+      )}
 
       <div className="view" key={view} data-view={view}>
         {view === "overview" && (
-          <Overview run={run} index={index} files={files.data?.files ?? null} events={events.data} eventsError={events.error} />
+          <Overview
+            run={run}
+            index={index}
+            files={files.data?.files ?? null}
+            events={events.data}
+            checks={checks}
+            focus={route.params.behavior ?? null}
+          />
         )}
         {view === "files" && (
           <Files run={run} list={files.data} error={files.error} index={index} route={route} sidebar={filesSlot} />

@@ -8,7 +8,10 @@ async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   return (await response.json()) as T;
 }
 
-export const fetchRuns = (signal?: AbortSignal) => getJson<RunSummary[]>("/api/runs", signal);
+/** The most runs the API returns in one list; search and sort work over these. */
+export const RUN_LIST_LIMIT = 200;
+
+export const fetchRuns = (signal?: AbortSignal) => getJson<RunSummary[]>(`/api/runs?limit=${RUN_LIST_LIMIT}`, signal);
 
 export const fetchRun = (id: string, signal?: AbortSignal) =>
   getJson<RunDetail>(`/api/runs/${encodeURIComponent(id)}`, signal);

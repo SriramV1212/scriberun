@@ -18,8 +18,8 @@ ScribeRun is in development, so expect changes.
 - **Live activity:** follow each action and changed file while Claude is still working.
 - **Accurate diffs per task:** changes are measured from the moment you send the prompt, so your
   own earlier uncommitted edits are never mixed in.
-- **The agent's explanation:** what each file is for, what logic changed and why, and what to
-  review first.
+- **The agent's explanation:** what each file is for, what logic changed and why, next to the
+  captured diff with syntax colouring.
 - **Evidence kept apart from claims:** what ScribeRun recorded and what the agent says are always
   labelled separately. The agent's claims are never presented as verified.
 - **Local and private:** everything runs on your machine and only listens on `127.0.0.1`. No
@@ -88,28 +88,37 @@ To stop it, run `docker compose down`, adding `-v` to also delete the stored run
 
 ## Reviewing a run
 
-Each prompt that changes code becomes a run. A run has two views:
+Each prompt that changes code becomes a run. The run list can be searched, filtered by
+repository and sorted by update time or files changed. A run has two views:
 
-- **Overview:** the agent's summary and how many changed files it explains, the affected
-  operations and the parts of the system they touch (each linked to where Files explains it),
-  then what to review first, next steps, test results and concerns.
-- **Files:** every changed file in a folder tree. Each file shows what it is responsible for, what
-  changed and why, then each logic change with how it worked before and after, and the files it
-  works with. "Show in diff" opens the lines a logic change describes when its
-  code can be found in the diff.
+- **Overview:** the summary as short points, any action required from you, concerns and
+  limitations, each behavioral change with how it worked before and how it works now, and the
+  parts of the system it affects, each linked to its files. The header gives the run's status,
+  changed files and one test status; the prompt, test commands, activity log, run details and
+  raw report are in the Details panel.
+- **Files:** the files this run changed, in a folder tree. Each file shows what it is responsible
+  for, what changed and why, then each logic change with how it worked before and after, the
+  files it works with, and the captured diff. "Show in diff" opens the lines a logic change
+  describes when its code can be found in the diff. Files the report explains but this run did
+  not change (for example work done before an interruption) are listed separately, never as
+  captured changes.
 
 Content recorded by ScribeRun is marked "Observed", and everything else comes from the agent's
-report. Only recorded results are shown in success or failure colours. A run without a report
+report. Only recorded results are shown in success or failure colours. A test command counts as
+passed or failed only when its exit code belongs to the tests: when the output is piped into
+another command (for example `pytest | tail`), the result is shown as unclear. A run without a report
 still shows everything that was recorded, marked "Analysis unavailable".
 
 | Key | Action |
 | --- | --- |
 | `1` / `2` | Overview / Files |
-| `j` / `k` | Next / previous file |
-| `r` | Next file to review first |
+| `d` | Run details |
+| `j` / `k` | Next / previous run (run list) |
+| `←` / `→` | Previous / next file |
+| `e` | Show or hide the file's explanation |
 | `n` | Next explained change in the diff |
 | `s` | Side-by-side or inline diff |
-| `/` | Filter files |
+| `/` | Search runs or filter files |
 | `?` | All shortcuts |
 
 The agent's report is described in [docs/report-format.md](docs/report-format.md).

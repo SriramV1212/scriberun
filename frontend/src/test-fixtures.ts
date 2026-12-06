@@ -166,7 +166,9 @@ export type RouteValue = unknown | (() => unknown);
 
 /** Stub `fetch` with fixed JSON per URL; a function value is called on every request. */
 export function mockApi(routes: Record<string, RouteValue>) {
-  const fetchMock = vi.fn(async (url: string) => {
+  const fetchMock = vi.fn(async (requested: string) => {
+    // The run list asks for its page size; tests name the plain list route.
+    const url = requested.startsWith("/api/runs?") ? "/api/runs" : requested;
     if (url in routes) {
       const value = routes[url];
       return {

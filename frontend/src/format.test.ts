@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatRelative, statusLabel, summaryAfterTitle, titleFromSummary } from "./format";
+import { formatRelative, runTitleOf, splitTitle, statusLabel, summaryAfterTitle, titleFromSummary } from "./format";
 
 const NOW = new Date("2026-11-11T12:00:00Z").getTime();
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -24,26 +24,45 @@ describe("formatRelative", () => {
 });
 
 describe("titleFromSummary", () => {
-  it("uses the first sentence", () => {
-    expect(titleFromSummary("Added validation. Then refactored the rest.")).toBe("Added validation.");
+  it("uses the first sentence without its closing period", () => {
+    expect(titleFromSummary("Added validation. Then refactored the rest.")).toBe("Added validation");
   });
 
   it("does not split on dots inside identifiers or versions", () => {
-    expect(titleFromSummary("Updated greeter.py to v1.2 handling. More text.")).toBe(
-      "Updated greeter.py to v1.2 handling.",
-    );
+    expect(titleFromSummary("Updated greeter.py to v1.2 handling. More text.")).toBe("Updated greeter.py to v1.2 handling");
   });
 
   it("uses the first line when there is no sentence end", () => {
     expect(titleFromSummary("Added validation\nsecond line")).toBe("Added validation");
   });
 
-  it("shortens long sentences at a word boundary", () => {
-    const long = `${"word ".repeat(60).trim()}.`;
-    const title = titleFromSummary(long);
-    expect(title.length).toBeLessThanOrEqual(141);
+  it("cuts a long sentence at its first clause", () => {
+    const summary =
+      "Brought the stable parts of Stage 3 onto the main branch without the parked Review tab: " +
+      "affected operations and system impact on the Overview, and sharper reporting instructions.";
+    expect(splitTitle(summary)).toEqual({
+      title: "Brought the stable parts of Stage 3 onto the main branch without the parked Review tab",
+      rest: "Affected operations and system impact on the Overview, and sharper reporting instructions.",
+    });
+  });
+
+  it("prefers a colon to a comma, and never cuts at a comma inside parentheses", () => {
+    const summary =
+      "Turned the run page into a review workspace with four connected views (Overview, Changes, Behavior, " +
+      "Verification) and gave the report schema optional fields for review guidance.";
+    const { title, rest } = splitTitle(summary);
+    expect(title).toBe("Turned the run page into a review workspace with four connected views…");
+    expect(rest.startsWith("…(Overview, Changes")).toBe(true);
+  });
+
+  it("shortens a sentence without clauses at a word, and continues the rest from the cut", () => {
+    const long = `${"word ".repeat(60).trim()} end.`;
+    const { title, rest } = splitTitle(long);
+    expect(title.length).toBeLessThanOrEqual(91);
     expect(title.endsWith("…")).toBe(true);
     expect(title).not.toMatch(/wor…$/);
+    expect(rest.startsWith("…word")).toBe(true);
+    expect(`${title.slice(0, -1)} ${rest.slice(1)}`).toBe(long);
   });
 
   it("copes with an unbroken long token", () => {
@@ -59,11 +78,25 @@ describe("summaryAfterTitle", () => {
   it("leaves nothing when the summary is one sentence", () => {
     expect(summaryAfterTitle("  Added a guard.  ")).toBe("");
   });
+});
 
-  it("keeps the whole summary when the title had to be shortened", () => {
-    const long = `${"word ".repeat(40)}end. Second sentence.`;
-    expect(titleFromSummary(long).endsWith("…")).toBe(true);
-    expect(summaryAfterTitle(long)).toBe(long.trim());
+describe("runTitleOf", () => {
+  it("uses the report's own title and keeps the whole summary to read", () => {
+    expect(runTitleOf({ title: " Validate greet() input ", summary: "Added a guard. Empty names raise." })).toEqual({
+      title: "Validate greet() input",
+      source: "report",
+      rest: "Added a guard. Empty names raise.",
+    });
+  });
+
+  it("falls back to the summary, then to the prompt without its markup", () => {
+    expect(runTitleOf({ summary: "Added a guard. Empty names raise." }).source).toBe("summary");
+    const fromPrompt = runTitleOf({ summary: null, prompt: '<pasted_content id="x">\n### Fix the login page\nIt fails.</pasted_content>' });
+    expect(fromPrompt).toMatchObject({ title: "Fix the login page", source: "prompt" });
+  });
+
+  it("names a run with nothing to go on plainly instead of inventing a title", () => {
+    expect(runTitleOf({ summary: null, prompt: null })).toEqual({ title: "Untitled run", source: "none", rest: "" });
   });
 });
 

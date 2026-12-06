@@ -30,6 +30,15 @@
   --warn: #e2b44c;
   --bad: #f0756d;
 
+  /* Syntax colours for diffs: no red or green, which mean removed and added. Each keeps 4.5:1 on
+     added, removed and highlighted lines. */
+  --syn-kw: #c9a8ff;
+  --syn-str: #9fd0ff;
+  --syn-num: #f5b97f;
+  --syn-com: #a3aab6;
+  --syn-fn: #ecd58c;
+  --syn-type: #7ed6cf;
+
   --radius: 8px;
   --radius-sm: 5px;
   --space-1: 4px;
@@ -40,16 +49,22 @@
   --space-6: 36px;
   --space-7: 56px;
 
-  --sidebar-w: 236px;
+  /* The same on every page, so content never moves when switching views. */
+  --sidebar-w: 288px;
   --ease: cubic-bezier(0.3, 0.7, 0.2, 1);
 
-  /* Type scale: a few sizes carry the hierarchy, so nothing needs a frame to stand out. */
-  --text-xs: 12px;
-  --text-sm: 13px;
-  --text-base: 14px;
-  --text-md: 16px;
-  --text-xl: 26px;
-  --reading: 720px;
+  /*
+   * Type scale, sized to stay comfortable at 90% browser zoom: a few sizes carry the hierarchy,
+   * so nothing needs a frame to stand out. 13px is the floor for anything a reader needs.
+   */
+  --text-xs: 13px;
+  --text-sm: 14px;
+  --text-base: 15px;
+  --text-md: 17px;
+  --text-lg: 20px;
+  --text-xl: 28px;
+  --text-code: 13.5px;
+  --reading: 760px;
 
   --font-sans: "Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
@@ -80,6 +95,13 @@
   --ok: #106b3c;
   --warn: #8a5a00;
   --bad: #b02e25;
+
+  --syn-kw: #5f24ad;
+  --syn-str: #0a4b8f;
+  --syn-num: #823800;
+  --syn-com: #474f5e;
+  --syn-fn: #5e4400;
+  --syn-type: #005a61;
 }
 
 *,
@@ -92,7 +114,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
-  font: 14px/1.6 var(--font-sans);
+  font: var(--text-base) / 1.6 var(--font-sans);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -180,6 +202,39 @@ code {
   min-height: 100vh;
 }
 
+.sidebar__resizer {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  bottom: 0;
+  z-index: 2;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.sidebar__resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+  transition: background 120ms var(--ease);
+}
+.sidebar__resizer:hover::after,
+.sidebar__resizer:focus-visible::after,
+.is-resizing .sidebar__resizer::after {
+  background: var(--accent-line);
+}
+.sidebar__resizer:focus-visible {
+  outline: none;
+}
+.is-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
 .sidebar {
   position: sticky;
   top: 0;
@@ -198,7 +253,7 @@ code {
   gap: 10px;
   padding: var(--space-1) var(--space-2) var(--space-2);
   color: var(--fg);
-  font-size: 1.04rem;
+  font-size: var(--text-md);
   font-weight: 640;
   letter-spacing: -0.015em;
   text-decoration: none;
@@ -258,18 +313,13 @@ code {
   flex: 1;
   min-width: 0;
 }
-.sidenav__item--button {
-  justify-content: space-between;
-  color: var(--fg-subtle);
-  font-weight: 500;
-}
 .sidenav__count {
   min-width: 1.6em;
   padding: 0 6px;
   border-radius: 999px;
   background: var(--surface-raised);
   color: var(--fg-muted);
-  font-size: 0.82rem;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
@@ -334,17 +384,16 @@ code {
 .main {
   position: relative;
   min-width: 0;
-  max-width: 1640px;
   padding: var(--space-6) clamp(var(--space-5), 3vw, var(--space-7)) 96px;
 }
 .main:focus {
   outline: none;
 }
-/* The keyboard shortcuts, in the content's top-right corner; titles leave room for it. */
+/* Same top and right edge as the page content, so the header buttons line up with the title. */
 .main__tools {
   position: absolute;
-  top: var(--space-5);
-  right: clamp(var(--space-4), 2vw, var(--space-5));
+  top: var(--space-6);
+  right: clamp(var(--space-5), 3vw, var(--space-7));
   z-index: 25;
 }
 /* Labelled, framed and with its key, so it is noticed without competing with the page. */
@@ -375,9 +424,20 @@ code {
 .main .run-head {
   padding-right: 150px;
 }
+@media (max-width: 860px) {
+  .main__tools {
+    top: var(--space-5);
+    right: var(--space-4);
+  }
+}
 @media (max-width: 720px) {
-  .main__shortcuts-label {
+  .main__shortcuts-label,
+  .run-head__details-label,
+  .run-head__details .kbd {
     display: none;
+  }
+  .run-head__details {
+    padding: 0 var(--space-2);
   }
   .main .page-head,
   .main .run-head {
@@ -400,12 +460,11 @@ code {
   margin-bottom: var(--space-5);
 }
 .page-head,
-.run-list,
 .empty {
   max-width: 1120px;
 }
 .page-title {
-  font-size: 1.72rem;
+  font-size: var(--text-xl);
   line-height: 1.22;
   font-weight: 640;
   letter-spacing: -0.024em;
@@ -426,7 +485,7 @@ code {
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
   background: color-mix(in srgb, currentColor 10%, transparent);
-  font-size: 0.86rem;
+  font-size: var(--text-sm);
   font-weight: 520;
   line-height: 1.5;
   white-space: nowrap;
@@ -459,13 +518,13 @@ code {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   color: var(--fg-muted);
-  font-size: 0.82rem;
+  font-size: var(--text-xs);
   line-height: 1.55;
   white-space: nowrap;
 }
 .tag--tool {
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
 }
 
 /* Where content comes from. Observed is plain; the agent's voice carries the accent. */
@@ -504,7 +563,7 @@ code {
   border-radius: 4px;
   background: var(--surface);
   color: var(--fg-subtle);
-  font-size: 0.74rem;
+  font-size: var(--text-xs);
   line-height: 1.45;
   text-align: center;
 }
@@ -516,7 +575,7 @@ code {
 }
 .count {
   font-family: var(--font-mono);
-  font-size: 0.82rem;
+  font-size: var(--text-xs);
 }
 .count--add {
   color: var(--ok);
@@ -544,12 +603,11 @@ code {
   border-bottom: 1.5px solid currentColor;
   transform: rotate(-45deg);
 }
-[aria-expanded="true"] > .chevron,
-.chevron--down {
+[aria-expanded="true"] > .chevron {
   transform: rotate(45deg) translate(-1px, -1px);
 }
-.chevron--up {
-  transform: rotate(-135deg) translate(-1px, -1px);
+.chevron--left {
+  transform: rotate(135deg) translate(-1px, -1px);
 }
 
 .link-button {
@@ -619,28 +677,160 @@ code {
   margin-top: var(--space-1);
 }
 
-/* ---------- Run list ---------- */
+/* ---------- Runs: one aligned list, scanned rather than read ---------- */
 
-.run-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.runs .page-head,
+.runs-toolbar,
+.run-table,
+.runs .empty {
+  max-width: 1600px;
+}
+.runs-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-3);
+}
+.runs-search {
+  flex: 1 1 260px;
+  max-width: 440px;
+  height: 32px;
+  padding: 0 var(--space-2) 0 10px;
+  background: var(--surface);
+  border-color: var(--border-strong);
+}
+.runs-search .icon {
+  color: var(--fg-subtle);
+}
+/* A focused search field gets the same clear ring as every other control. */
+.runs-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.runs-search input {
+  font-size: var(--text-sm);
+}
+.runs-search input::-webkit-search-cancel-button {
+  cursor: pointer;
+}
+.runs-toolbar .select:first-of-type {
+  margin-left: auto;
+}
+
+/* A native select, framed like the other controls, with its label beside it. */
+.select {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--fg-subtle);
+  font-size: var(--text-sm);
+}
+.select__control {
+  position: relative;
+  display: inline-flex;
+}
+.select__control::after {
+  content: "";
+  position: absolute;
+  right: 11px;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid var(--fg-subtle);
+  border-bottom: 1.5px solid var(--fg-subtle);
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+.select select {
+  max-width: 220px;
+  height: 32px;
+  text-overflow: ellipsis;
+  padding: 0 30px 0 10px;
+  appearance: none;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.select select:hover {
+  background: var(--surface-hover);
+}
+
+/* One frame around the column headings and the rows, so the two read as one table. */
+.run-table {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   overflow: hidden;
 }
+.run-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
 .run-list li + li {
   border-top: 1px solid var(--border);
 }
+/* Column headings, aligned with the row content beneath them. */
+.runs-columns.run-row {
+  padding-top: 8px;
+  padding-bottom: 8px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  color: var(--fg-subtle);
+  font-size: var(--text-sm);
+  font-weight: 520;
+}
+.runs-columns.run-row:hover {
+  background: var(--surface);
+}
+.runs-columns__sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.runs-columns__sort:hover,
+.runs-columns__sort--active {
+  color: var(--fg);
+}
+.sort-arrow {
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  opacity: 0.35;
+  transform: translateY(-2px) rotate(45deg);
+}
+.sort-arrow--down {
+  opacity: 1;
+}
+.sort-arrow--up {
+  opacity: 1;
+  transform: translateY(2px) rotate(-135deg);
+}
+/* Columns line up across rows: status, the task, repository (when several), files, time. */
 .run-row {
   display: grid;
-  grid-template-columns: minmax(110px, 180px) minmax(0, 1fr) auto;
-  grid-template-areas: "repo summary status";
-  gap: var(--space-2) var(--space-5);
-  align-items: start;
-  padding: var(--space-3) var(--space-4);
+  grid-template-columns: 172px minmax(0, 1fr) 120px 112px;
+  grid-template-areas: "status main files time";
+  column-gap: var(--space-5);
+  align-items: baseline;
+  padding: 12px var(--space-5) 13px;
   color: var(--fg);
   text-decoration: none;
+}
+.run-list--repos .run-row {
+  grid-template-columns: 172px minmax(0, 1fr) minmax(110px, 180px) 120px 112px;
+  grid-template-areas: "status main repo files time";
 }
 .run-row:hover {
   background: var(--surface);
@@ -649,43 +839,113 @@ code {
   outline-offset: -2px;
   border-radius: var(--radius);
 }
+.run-row__status {
+  grid-area: status;
+  min-width: 0;
+}
+.run-row__main {
+  grid-area: main;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.run-row__title,
+.run-row__summary,
 .run-row__repo {
-  grid-area: repo;
-  font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.run-row__title {
+  font-weight: 560;
+  letter-spacing: -0.005em;
+}
+.run-row__from {
+  margin-right: var(--space-2);
+  color: var(--fg-subtle);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
 .run-row__summary {
-  grid-area: summary;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  overflow: hidden;
-  overflow-wrap: anywhere;
   color: var(--fg-muted);
+  font-size: var(--text-sm);
 }
-.run-row__summary--empty {
-  font-style: italic;
-  color: var(--fg-subtle);
-}
-.run-row__label {
-  color: var(--fg-subtle);
-  font-style: normal;
-}
-.run-row__status {
-  grid-area: status;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: var(--space-1);
+.run-row__repo {
+  grid-area: repo;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
 }
 .run-row__files,
 .run-row__time {
   color: var(--fg-subtle);
-  font-size: 0.86rem;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
   white-space: nowrap;
+}
+.run-row__files {
+  grid-area: files;
+}
+.run-row__time {
+  grid-area: time;
+}
+.run-row mark {
+  padding: 0 1px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  color: inherit;
+}
+
+/* A run's status: one word with a dot; an abnormal ending as a quieter second line. */
+.run-status {
+  display: inline-flex;
+  flex-direction: column;
+  min-width: 0;
+  cursor: help;
+}
+.run-status .status {
+  cursor: inherit;
+}
+/* In the list an ordinary outcome recedes behind the title; a problem or a live run does not. */
+.run-row .status {
+  color: var(--fg-muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.run-row .status--warn,
+.run-row .status--bad,
+.run-row .status--live {
+  color: var(--fg);
+}
+.run-status__note {
+  padding-left: 14px;
+  color: var(--fg-subtle);
+  font-size: var(--text-xs);
+}
+.run-head__meta .run-status {
+  flex-direction: row;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.run-head__meta .run-status {
+  gap: 0;
+}
+.run-head__meta .run-status__note {
+  padding-left: 0;
+  color: inherit;
+  font-size: inherit;
+}
+.run-head__meta .run-status__note::before {
+  content: "·";
+  margin: 0 var(--space-2);
+  color: var(--fg-subtle);
+}
+
+.empty--compact {
+  padding: var(--space-6) var(--space-5);
+}
+.empty--compact .text-button {
+  margin-top: var(--space-3);
 }
 
 /* ---------- Run header ---------- */
@@ -707,9 +967,9 @@ code {
   color: var(--fg-muted);
   font-size: var(--text-sm);
 }
-.run-head__meta > * + *::before {
+/* The dot follows each fact, so a wrapped line never starts with one. */
+.run-head__meta > *:not(:last-child)::after {
   content: "·";
-  order: -2;
   margin: 0 var(--space-2);
   color: var(--fg-subtle);
 }
@@ -756,12 +1016,6 @@ code {
   color: var(--bad);
 }
 
-.view__foot {
-  margin-top: var(--space-5);
-  max-width: 78ch;
-  font-size: 0.92rem;
-}
-
 /* ---------- Sections (token usage and other framed views) ---------- */
 
 .section {
@@ -800,61 +1054,646 @@ code {
   border-left: 2px solid var(--warn);
 }
 
-/* ---------- Overview: one reading column, structure from type and space ---------- */
+/* ---------- Overview: an engineering dashboard ---------- */
 
-/* Paragraphs keep a reading width; operations and impacts use the room a wide screen has. */
-.doc {
-  max-width: 1180px;
-}
-.doc > *:not(.block--wide):not(.doc__secondary) {
-  max-width: var(--reading);
-}
-.doc__secondary {
+/*
+ * Summary and what needs the developer share the first row; behavioral changes and system impact
+ * follow at full width. Prose keeps a reading measure inside each block, never the whole page.
+ */
+.dashboard {
   display: grid;
-  gap: 44px;
-  margin-top: 44px;
+  gap: 40px;
+  max-width: 1560px;
 }
-.doc__secondary:empty {
-  display: none;
+/* Each section after the first row starts at a divider, so where one ends is never in doubt. */
+.dash-section {
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--border-strong);
 }
-.doc .doc__secondary > .block {
-  min-width: 0;
-  margin-top: 0;
+.dashboard__top {
+  display: grid;
+  gap: var(--space-5) 48px;
+  align-items: start;
 }
-.doc__secondary + .block {
-  margin-top: 44px;
-}
-@media (min-width: 1280px) {
-  .doc__secondary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    column-gap: 56px;
+@media (min-width: 1240px) {
+  .dashboard__top {
+    grid-template-columns: minmax(0, 1.7fr) minmax(340px, 1fr);
+  }
+  .dashboard__top--single {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
+.dashboard__attention {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.section-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+  font-size: var(--text-lg);
+  font-weight: 620;
+  letter-spacing: -0.012em;
+}
+.section-title__count {
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--surface-raised);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-weight: 520;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The summary: one point per outcome, at a comfortable reading size. */
+.summary__points {
+  display: grid;
+  gap: 10px;
+  max-width: 80ch;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.summary__points li,
+.summary__text {
+  position: relative;
+  color: var(--fg-body);
+  font-size: var(--text-md);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.summary__text {
+  max-width: 80ch;
+}
+.summary__points li {
+  padding-left: 22px;
+}
+.summary__points li::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 0.72em;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--fg-subtle);
+}
+.summary__coverage {
+  margin-top: var(--space-3);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+/* Action required and concerns: framed so they are found, tinted only as much as they need. */
+.panel {
+  padding: 16px 20px 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.panel--action {
+  background: color-mix(in srgb, var(--warn) 7%, var(--surface));
+  border-color: color-mix(in srgb, var(--warn) 38%, var(--border));
+}
+/* High-risk impacts named at the top; each links to its card further down. */
+.panel--risk {
+  background: color-mix(in srgb, var(--bad) 5%, var(--surface));
+  border-color: color-mix(in srgb, var(--bad) 34%, var(--border));
+}
+.risks {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--fg-body);
+}
+.risks a {
+  color: var(--bad);
+  font-weight: 600;
+  text-decoration: none;
+}
+.risks a:hover {
+  text-decoration: underline;
+}
+.impact-card {
+  scroll-margin: 96px;
+}
+.panel__title {
+  margin-bottom: var(--space-2);
+  font-size: var(--text-base);
+  font-weight: 620;
+}
+.panel__sub {
+  margin: var(--space-4) 0 var(--space-1);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.actions {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0 0 0 1.1em;
+}
+.actions li {
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.actions li::marker {
+  color: var(--warn);
+}
+.panel .flags {
+  gap: var(--space-2);
+}
+.panel .commands {
+  margin-top: var(--space-2);
+}
+
+/* Behavioral changes: one block per change, divided by hairlines rather than boxed. */
+.bhv-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bhv-list > .bhv:first-child {
+  padding-top: var(--space-2);
+}
+.bhv-list > .bhv:last-child {
+  border-bottom: 0;
+}
+/* Opened from a file's link: marked until something else takes focus. */
+.bhv--target {
+  scroll-margin-top: var(--space-5);
+  outline: none;
+}
+.bhv--target:focus {
+  box-shadow: inset 3px 0 0 var(--accent);
+  margin-left: calc(-1 * var(--space-4));
+  padding-left: var(--space-4);
+  background: linear-gradient(90deg, var(--accent-soft), transparent 70%);
+}
+.bhv {
+  display: grid;
+  gap: var(--space-3);
+  padding: 22px 0 24px;
+  border-bottom: 1px solid var(--border);
+}
+.bhv__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-3);
+}
+.bhv__title {
+  font-size: var(--text-md);
+  font-weight: 620;
+  letter-spacing: -0.008em;
+}
+.bhv__tag {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  color: var(--ok);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+.bhv__tag--removed {
+  background: color-mix(in srgb, var(--bad) 14%, transparent);
+  color: var(--bad);
+}
+.bhv__trigger {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+.bhv__summary {
+  max-width: 90ch;
+  color: var(--fg-body);
+  overflow-wrap: anywhere;
+}
+.bhv__sides {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+.bhv__sides--single {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 880px;
+}
+.bhv__side {
+  padding: 12px 16px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.bhv__side--before {
+  background: color-mix(in srgb, var(--bad) 5%, var(--surface));
+}
+.bhv__side--after {
+  background: color-mix(in srgb, var(--ok) 5%, var(--surface));
+}
+.bhv__label {
+  margin-bottom: var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 620;
+}
+.bhv__side--before .bhv__label {
+  color: var(--bad);
+}
+.bhv__side--after .bhv__label {
+  color: var(--ok);
+}
+.bhv__steps {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 1.4em;
+  color: var(--fg-body);
+}
+.bhv__steps li::marker {
+  color: var(--fg-subtle);
+  font-variant-numeric: tabular-nums;
+}
+.bhv__note {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.bhv__uncertain {
+  max-width: 90ch;
+  color: var(--fg-body);
+}
+.bhv__uncertain .bhv__why-label {
+  color: var(--warn);
+}
+.bhv__uncertain ul {
+  margin: 2px 0 0;
+  padding-left: 1.2em;
+}
+.bhv__why {
+  max-width: 90ch;
+  color: var(--fg-body);
+}
+.bhv__why-label {
+  margin-right: var(--space-1);
+  color: var(--fg-muted);
+  font-weight: 600;
+}
+@media (max-width: 860px) {
+  .bhv__sides {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* File links: short names in code style; the whole path is in the tooltip. */
+.file-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.file-links li {
+  min-width: 0;
+  max-width: 100%;
+}
+.file-link {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 2px 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: top;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  text-decoration: none;
+}
+.file-link:hover {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+/* Not changed in this run: still a way to its explanation, visibly not a captured change. */
+.file-link--elsewhere {
+  border-style: dashed;
+  background: none;
+  color: var(--fg-muted);
+}
+
+/* Changes: a compact file list for runs without behavioral changes. */
+.change-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.change-list li + li {
+  border-top: 1px solid var(--border);
+}
+.change-row {
+  display: grid;
+  grid-template-columns: minmax(200px, 0.9fr) minmax(0, 1.6fr) auto;
+  gap: var(--space-4);
+  align-items: baseline;
+  padding: 10px var(--space-4);
+  color: var(--fg);
+  text-decoration: none;
+}
+.change-row:hover {
+  background: var(--surface);
+}
+.change-row:focus-visible {
+  outline-offset: -2px;
+}
+.change-row__path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.change-row__note {
+  min-width: 0;
+  color: var(--fg-body);
+  overflow-wrap: anywhere;
+}
+.change-row__note--none {
+  color: var(--fg-subtle);
+  font-style: italic;
+}
+@media (max-width: 860px) {
+  .change-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .change-row__note {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+
+/* System impact: cards that grow with their explanation, laid out to fill the width. */
+.impact-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.impact-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 16px 18px 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.impact-card--high {
+  background: color-mix(in srgb, var(--bad) 6%, var(--surface));
+  border-color: color-mix(in srgb, var(--bad) 40%, var(--border));
+}
+.impact-card__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.impact-card__category {
+  color: var(--fg);
+  font-size: var(--text-sm);
+  font-weight: 650;
+}
+.impact-card__high {
+  color: var(--bad);
+  font-size: var(--text-xs);
+  font-weight: 650;
+}
+.impact-card__text {
+  color: var(--fg-body);
+  overflow-wrap: anywhere;
+}
+.impact-card__changes {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.impact-card .file-links {
+  margin-top: auto;
+  padding-top: var(--space-1);
+}
+
+/* Compact test status in the run header: a dot and a phrase; it opens the details. */
+.test-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--fg-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.test-status:hover {
+  color: var(--fg);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.test-status__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fg-subtle);
+}
+.test-status--ok .test-status__dot {
+  background: var(--ok);
+}
+.test-status--bad {
+  color: var(--bad);
+  font-weight: 600;
+}
+.test-status--bad .test-status__dot {
+  background: var(--bad);
+}
+
+/* The run header: title and facts on the left, the Details button beside the shortcuts. */
+.run-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-5);
+}
+.run-head__text {
+  min-width: 0;
+}
+/* Styled like the shortcuts button beside it: quiet, framed, with its key. */
+.run-head__details {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  height: 32px;
+  padding: 0 var(--space-2) 0 var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
+}
+.run-head__details:hover,
+.run-head__details[aria-expanded="true"] {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+.run-head__details .icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* Details: a side panel over the page, wide enough for commands and the raw report. */
+.details-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+}
+.details-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgb(0 0 0 / 0.4);
+}
+:root[data-theme="light"] .details-backdrop {
+  background: rgb(15 23 42 / 0.22);
+}
+.details {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  width: min(820px, 100vw);
+  background: var(--bg);
+  border-left: 1px solid var(--border-strong);
+  box-shadow: var(--shadow);
+}
+.details:focus,
+.details:focus-visible {
+  outline: none;
+  border-radius: 0;
+}
+.details__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 18px 28px;
+  border-bottom: 1px solid var(--border);
+}
+.details__heading {
+  font-size: var(--text-lg);
+  font-weight: 620;
+}
+.details__close {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.details__close:hover {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+.details__body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 28px 48px;
+  overscroll-behavior: contain;
+}
+.details__part {
+  padding: 22px 0;
+  border-bottom: 1px solid var(--border);
+}
+.details__part:last-child {
+  border-bottom: 0;
+}
+.details__title {
+  margin-bottom: var(--space-3);
+  font-size: var(--text-base);
+  font-weight: 620;
+}
+.details__note {
+  margin-top: var(--space-3);
+  max-width: 62ch;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.details .results {
+  margin-top: var(--space-4);
+}
+.has-panel {
+  overflow: hidden;
+}
+
+/* Background help behind an "i" button: opened by click, tap or keyboard, never hover only. */
+.info {
+  position: relative;
+  display: inline-flex;
+  vertical-align: middle;
+}
+.info__button {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 50%;
+  color: var(--fg-subtle);
+  cursor: pointer;
+}
+.info__button:hover,
+.info__button[aria-expanded="true"] {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+.info__panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: -8px;
+  z-index: 30;
+  width: min(340px, calc(100vw - 32px));
+  padding: 12px 14px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  color: var(--fg-body);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  line-height: 1.55;
+  letter-spacing: 0;
+  white-space: normal;
+}
+
 .doc__more {
   margin-top: var(--space-3);
   font-size: var(--text-sm);
-}
-
-.doc__lead {
-  margin-bottom: var(--space-6);
-}
-.doc__summary {
-  max-width: 68ch;
-  font-size: var(--text-md);
-  line-height: 1.65;
-  overflow-wrap: anywhere;
-}
-.doc__source {
-  margin-top: var(--space-3);
-  color: var(--fg-subtle);
-  font-size: var(--text-sm);
-}
-.doc__coverage {
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.doc__source .observed-mark {
-  vertical-align: 1px;
 }
 .quiet {
   color: var(--fg-muted);
@@ -870,12 +1709,6 @@ code {
   font-weight: 600;
   letter-spacing: -0.01em;
 }
-.block__sub {
-  margin: var(--space-5) 0 var(--space-2);
-  color: var(--fg-muted);
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
 
 /* What ScribeRun recorded itself, on a page that is otherwise the agent's report. */
 .observed-mark {
@@ -883,7 +1716,7 @@ code {
   align-items: center;
   gap: 5px;
   color: var(--fg-subtle);
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 500;
   white-space: nowrap;
   cursor: help;
@@ -906,95 +1739,19 @@ code {
   min-width: 0;
 }
 
-/* Review first: numbered by consequence; only a High item gets colour. */
-.priorities,
-.steps,
 .flags {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
 }
-.priorities {
-  gap: var(--space-5);
-  counter-reset: item;
-}
-.steps {
-  gap: var(--space-2);
-  counter-reset: item;
-}
-.priority,
-.steps li,
-.flag {
-  position: relative;
-  padding-left: 28px;
-}
-.priority,
-.steps li {
-  counter-increment: item;
-}
-.priority::before,
-.steps li::before {
-  content: counter(item);
-  position: absolute;
-  left: 0;
-  color: var(--fg-subtle);
-  font-size: var(--text-sm);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  line-height: calc(var(--text-base) * 1.6);
-}
-.priority::before {
-  line-height: calc(var(--text-base) * 1.45);
-}
-.priority__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  column-gap: var(--space-2);
-}
-.priority__title {
-  font-size: var(--text-base);
-  font-weight: 600;
-  line-height: 1.45;
-}
-.priority__high {
-  color: var(--bad);
-  font-size: 11px;
-  font-weight: 650;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-}
-.priority__why {
-  margin-top: 2px;
-  color: var(--fg-muted);
-}
-.priority__label {
-  color: var(--fg-subtle);
-}
-.priority__where {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-2);
-  margin-top: var(--space-1);
-  font-size: var(--text-sm);
-  text-decoration: none;
-}
-.priority__where:hover .path__name {
-  text-decoration: underline;
-}
-.priority__symbol {
-  color: var(--fg-muted);
-  font-family: var(--font-mono);
-  font-size: 12px;
-}
-
 /* Concerns and limitations: a dot marks the kind; red is something that went wrong. */
 .flags {
   gap: var(--space-2);
 }
 .flag {
+  position: relative;
+  padding-left: 28px;
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -1012,9 +1769,6 @@ code {
 }
 .flag--warn::before {
   background: var(--warn);
-}
-.flag--bad::before {
-  background: var(--bad);
 }
 /* Activity on the overview reads as plain rows, not a framed table. */
 .doc .activity {
@@ -1036,9 +1790,16 @@ code {
   overflow-wrap: anywhere;
 }
 
-/* Tests the agent reports, under the observed line. */
+/* Tests the agent reports, under the observed line and in the same columns. */
 .results {
   margin-top: var(--space-3);
+}
+.reported-mark {
+  color: var(--fg-subtle);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: help;
 }
 .results__list {
   list-style: none;
@@ -1062,7 +1823,7 @@ code {
   padding: 0;
   background: none;
   color: var(--fg);
-  font-size: 12.5px;
+  font-size: var(--text-code);
 }
 
 .commands {
@@ -1177,20 +1938,6 @@ code {
   padding: 0 0 var(--space-4) 17px;
   color: var(--fg-muted);
 }
-.row-note {
-  margin-left: 4px;
-  color: var(--fg-subtle);
-  font-weight: 400;
-}
-.block + .block--details {
-  margin-top: var(--space-7);
-}
-.block--details .block__title {
-  margin-bottom: var(--space-2);
-  color: var(--fg-subtle);
-  font-size: var(--text-sm);
-  font-weight: 500;
-}
 
 .decision + .decision {
   margin-top: var(--space-3);
@@ -1222,7 +1969,7 @@ code {
   overflow: auto;
   background: var(--surface);
   border-radius: var(--radius-sm);
-  font-size: 12px;
+  font-size: var(--text-xs);
   line-height: 1.5;
 }
 
@@ -1246,7 +1993,7 @@ code {
   background: none;
   padding: 0;
   color: var(--fg-muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 /* ---------- Activity ---------- */
@@ -1262,7 +2009,7 @@ code {
 }
 .activity__count {
   margin-bottom: var(--space-2);
-  font-size: 0.92rem;
+  font-size: var(--text-sm);
 }
 .activity__item {
   display: grid;
@@ -1280,7 +2027,7 @@ code {
 .activity__item time {
   color: var(--fg-subtle);
   font-family: var(--font-mono);
-  font-size: 0.8rem;
+  font-size: var(--text-xs);
   white-space: nowrap;
 }
 .activity__item .tag {
@@ -1291,7 +2038,7 @@ code {
 }
 .activity__summary {
   font-family: var(--font-mono);
-  font-size: 0.86rem;
+  font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
 .activity__result {
@@ -1334,7 +2081,7 @@ code {
 }
 .segmented__count {
   color: var(--fg-subtle);
-  font-size: 0.86rem;
+  font-size: var(--text-sm);
 }
 
 .filter {
@@ -1371,13 +2118,6 @@ code {
 .behavior {
   max-width: 1180px;
 }
-.behavior__description {
-  max-width: 72ch;
-  margin-top: var(--space-2);
-  color: var(--fg-muted);
-  font-size: 1.04rem;
-  overflow-wrap: anywhere;
-}
 .toggle {
   display: inline-flex;
   align-items: center;
@@ -1387,35 +2127,11 @@ code {
 .toggle input {
   accent-color: var(--accent);
 }
-
-.flows {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-4);
-  margin-top: var(--space-4);
-}
 .flow {
   padding: var(--space-4);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
-}
-.flow--after {
-  border-color: var(--border-strong);
-}
-.flow__label {
-  margin-bottom: var(--space-3);
-  color: var(--fg-muted);
-  font-size: 0.92rem;
-  font-weight: 520;
-}
-.flow--after .flow__label {
-  color: var(--fg);
-}
-.flow__steps {
-  list-style: none;
-  margin: 0;
-  padding: 0;
 }
 .step {
   position: relative;
@@ -1426,92 +2142,6 @@ code {
   padding: 7px var(--space-2);
   border-radius: var(--radius-sm);
 }
-.flow__steps:not(.flow__steps--ordered) .step {
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-/* The rail that joins one step to the next. */
-.flow__steps--ordered .step:not(:last-child)::after {
-  content: "";
-  position: absolute;
-  left: calc(var(--space-2) + 10.5px);
-  top: 31px;
-  bottom: -9px;
-  width: 1px;
-  background: var(--border-strong);
-}
-.step__no {
-  display: inline-grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border: 1px solid var(--border-strong);
-  border-radius: 50%;
-  background: var(--surface);
-  color: var(--fg-muted);
-  font-family: var(--font-mono);
-  font-size: 0.76rem;
-  z-index: 1;
-}
-.step__text {
-  overflow-wrap: anywhere;
-}
-.step__state {
-  color: var(--fg-subtle);
-  font-size: 0.82rem;
-  white-space: nowrap;
-}
-.step--same .step__text {
-  color: var(--fg-subtle);
-}
-.step--same {
-  cursor: default;
-}
-.step--added .step__no {
-  border-color: var(--ok);
-  color: var(--ok);
-}
-.step--added .step__state {
-  color: var(--ok);
-}
-.step--removed .step__no {
-  border-color: var(--bad);
-  color: var(--bad);
-}
-.step--removed .step__state {
-  color: var(--bad);
-}
-.step--active {
-  background: var(--accent-soft);
-}
-.step--active .step__text {
-  color: var(--fg);
-}
-.step--active .step__no {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-/* Uncertainty is visually distinct from fact-like content. */
-.callout {
-  margin-top: var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius);
-}
-.callout ul {
-  margin: 0;
-  padding-left: 1.2em;
-}
-.callout--uncertain {
-  background: color-mix(in srgb, var(--warn) 7%, transparent);
-  border: 1px solid color-mix(in srgb, var(--warn) 28%, transparent);
-}
-.callout__label {
-  margin-bottom: var(--space-1);
-  color: var(--warn);
-  font-size: 0.92rem;
-  font-weight: 520;
-}
-
 .filters {
   display: flex;
   flex-wrap: wrap;
@@ -1569,12 +2199,12 @@ code {
 }
 .usage__figures dt {
   color: var(--fg-subtle);
-  font-size: 0.86rem;
+  font-size: var(--text-sm);
 }
 .usage__figures dd {
   margin: 2px 0 0;
   font-family: var(--font-mono);
-  font-size: 1.04rem;
+  font-size: var(--text-md);
 }
 .usage__report {
   padding: var(--space-3) var(--space-4);
@@ -1589,7 +2219,7 @@ code {
   margin-bottom: var(--space-1);
 }
 .usage__footnote {
-  font-size: 0.92rem;
+  font-size: var(--text-sm);
 }
 
 /* A component's neighbours: dependents on the left {
@@ -1609,28 +2239,6 @@ code {
 .steps {
   margin-top: var(--space-5);
 }
-.steps__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2) var(--space-4);
-}
-.steps__tally {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-}
-.tally {
-  color: var(--fg-muted);
-  font-size: 0.9rem;
-}
-.tally--added {
-  color: var(--ok);
-}
-.tally--removed {
-  color: var(--bad);
-}
 
 /* One column per component, one row per call, in order. */
 .seq {
@@ -1638,170 +2246,6 @@ code {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
-}
-.seq__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2) var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--border);
-}
-.seq__title {
-  font-size: 0.98rem;
-  font-weight: 620;
-}
-.segmented--inline {
-  display: inline-grid;
-}
-.segmented--inline button {
-  padding-inline: var(--space-3);
-}
-.seq__scroll {
-  overflow-x: auto;
-  padding: var(--space-4);
-}
-.seq__grid {
-  min-width: calc(var(--lanes) * 136px + 104px);
-}
-.seq__lanes,
-.seq__row {
-  display: grid;
-  grid-template-columns: repeat(var(--lanes), minmax(136px, 1fr)) 104px;
-}
-.seq__lane {
-  display: grid;
-  justify-self: center;
-  max-width: calc(100% - var(--space-3));
-  padding: 5px var(--space-3);
-  background: var(--surface-raised);
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  color: var(--fg);
-  text-align: center;
-  text-decoration: none;
-}
-.seq__lane:hover,
-.seq__lane--pointed {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-.seq__lane-name {
-  font-family: var(--font-mono);
-  font-size: 0.86rem;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.seq__lane-kind {
-  color: var(--fg-subtle);
-  font-size: 0.78rem;
-}
-.seq__rows {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.seq__empty {
-  padding: var(--space-4) 0 0;
-}
-.seq__row {
-  align-items: center;
-  min-height: 54px;
-}
-.seq__lifeline {
-  grid-row: 1;
-  justify-self: center;
-  align-self: stretch;
-  width: 1px;
-  background: var(--border-strong);
-}
-.seq__msg {
-  grid-row: 1;
-  z-index: 1;
-  display: grid;
-  justify-items: center;
-  gap: 3px;
-  /* Half a column on each side, so the line runs between the two lifelines. */
-  padding: var(--space-2) calc(100% / (2 * var(--span)));
-}
-.seq__action {
-  max-width: 100%;
-  padding: 0 var(--space-2);
-  background: var(--surface);
-  border-radius: 4px;
-  font-size: 0.9rem;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-  text-align: center;
-}
-.seq__line {
-  position: relative;
-  width: 100%;
-  height: 0;
-  color: var(--fg-subtle);
-  border-top: 1.5px solid currentColor;
-}
-.seq__line::after {
-  content: "";
-  position: absolute;
-  top: -5.5px;
-  border-block: 4.5px solid transparent;
-}
-.seq__msg--right .seq__line::after {
-  right: -1px;
-  border-left: 7px solid currentColor;
-}
-.seq__msg--left .seq__line::after {
-  left: -1px;
-  border-right: 7px solid currentColor;
-}
-.seq__msg--self {
-  padding-inline: var(--space-1);
-}
-.seq__msg--self .seq__line {
-  display: none;
-}
-.seq__msg--self .seq__action {
-  padding: 2px var(--space-3);
-  border: 1px solid var(--border-strong);
-  border-radius: 999px;
-}
-.seq__phase {
-  grid-row: 1;
-  justify-self: end;
-  color: var(--fg-subtle);
-  font-size: 0.82rem;
-  white-space: nowrap;
-}
-.seq__row--added .seq__line,
-.seq__row--added .seq__phase {
-  color: var(--ok);
-}
-.seq__row--added .seq__msg--self .seq__action {
-  border-color: var(--ok);
-}
-.seq__row--removed .seq__line {
-  color: var(--bad);
-  border-top-style: dashed;
-}
-.seq__row--removed .seq__phase {
-  color: var(--bad);
-}
-.seq__row--removed .seq__action,
-.seq__row--same .seq__action {
-  color: var(--fg-subtle);
-}
-.seq__row--removed .seq__msg--self .seq__action {
-  border-color: var(--bad);
-  border-style: dashed;
-}
-.seq__row--dim {
-  opacity: 0.25;
-}
-.seq__legend {
-  padding: 0 var(--space-4) var(--space-3);
-  font-size: 0.88rem;
 }
 
 /* ---------- Overview: affected operations and system impact ---------- */
@@ -1814,55 +2258,14 @@ code {
   display: grid;
 }
 /* Operations and impacts: one frame each, rows divided by rules. */
-.block--wide .operations,
-.block--wide .impacts {
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-  overflow: hidden;
-}
 .operation {
   padding: var(--space-4) var(--space-5);
 }
-.operation__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-1) var(--space-3);
-}
-.operation__tag {
-  color: var(--ok);
-  font-size: var(--text-xs);
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-.operation__tag--removed {
-  color: var(--bad);
-}
-.operation + .operation,
-.block--wide .impact + .impact {
+.operation + .operation {
   border-top: 1px solid var(--border);
-}
-.operation__title {
-  font-size: var(--text-md);
-  font-weight: 600;
-  text-decoration: none;
-}
-.operation__title:hover {
-  text-decoration: underline;
-}
-.operation__summary {
-  max-width: 88ch;
-  margin-top: 2px;
-  color: var(--fg-body);
-  overflow-wrap: anywhere;
 }
 .impacts {
   gap: var(--space-4);
-}
-.block--wide .impacts {
-  gap: 0;
 }
 /* The category in a narrow column, so the summaries line up and the categories scan down. */
 .impact {
@@ -1871,62 +2274,12 @@ code {
   gap: var(--space-3);
   align-items: baseline;
 }
-.block--wide .impact {
-  grid-template-columns: 148px minmax(0, 1fr);
-  padding: var(--space-3) var(--space-5);
-}
-.block--wide .impact__summary,
-.block--wide .impact__links {
-  max-width: 88ch;
-}
-.impact--high {
-  background: color-mix(in srgb, var(--bad) 5%, transparent);
-}
-.impact__category {
-  color: var(--fg-muted);
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-.impact__summary {
-  color: var(--fg-body);
-  overflow-wrap: anywhere;
-}
-.impact__high {
-  margin-left: var(--space-2);
-  color: var(--bad);
-  font-size: 11px;
-  font-weight: 650;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-}
-.impact__links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-3);
-  margin-top: var(--space-1);
-  font-size: var(--text-sm);
-}
-.impact__links a {
-  text-decoration: none;
-}
-.impact__links a:hover {
-  text-decoration: underline;
-}
-.impact__links code {
-  color: var(--accent);
-  background: none;
-  padding: 0;
-}
 @media (max-width: 720px) {
-  .impact,
-  .block--wide .impact {
+  .impact {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
   }
   .operation {
-    padding: var(--space-3) var(--space-4);
-  }
-  .block--wide .impact {
     padding: var(--space-3) var(--space-4);
   }
 }
@@ -1937,10 +2290,9 @@ code {
 .main:has(.files-view) {
   max-width: none;
 }
-/* The sidebar holds the file list here, so it widens a little to fit file names. */
-@media (min-width: 1081px) {
-  .app:has(.files-view) {
-    grid-template-columns: 288px minmax(0, 1fr);
+@media (max-width: 1080px) {
+  :root {
+    --sidebar-w: 236px;
   }
 }
 .sidebar__slot {
@@ -1977,8 +2329,15 @@ code {
   color: var(--fg-subtle);
   font-size: var(--text-xs);
 }
-.files__status .text-button {
-  margin-left: auto;
+/* Folders or By function: a two-way switch with its explanation beside it. */
+.files__arrange {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.files__arrange .segmented {
+  flex: 1;
+  font-size: var(--text-sm);
 }
 .files__body {
   flex: 1;
@@ -2011,6 +2370,62 @@ code {
   color: var(--fg-subtle);
   font-size: var(--text-xs);
   font-weight: 560;
+}
+.group__name--main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.group__count {
+  color: var(--fg-subtle);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.group__name--main .info {
+  margin-left: auto;
+}
+/* A secondary list, closed by default: report-only files, files read for context. */
+.group--fold {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border);
+}
+.group__toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px var(--space-2);
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.group__toggle:hover {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+.group__toggle .chevron {
+  transform: rotate(-45deg);
+}
+.group__toggle[aria-expanded="true"] .chevron {
+  transform: rotate(45deg) translate(-1px, -1px);
+}
+.group__label {
+  flex: 1;
+  min-width: 0;
+}
+.group__hint {
+  padding: 2px var(--space-2) var(--space-2);
+  color: var(--fg-subtle);
+  font-size: var(--text-xs);
+  line-height: 1.45;
 }
 
 .tree,
@@ -2136,7 +2551,7 @@ code {
 .file__title {
   overflow: hidden;
   color: var(--fg);
-  font-size: 22px;
+  font-size: var(--text-lg);
   font-weight: 650;
   letter-spacing: -0.01em;
   line-height: 1.3;
@@ -2221,15 +2636,168 @@ code {
 }
 
 /*
- * The agent's explanation: full-width sections under clear headings, divided by hairlines, always
- * in the same order. Text keeps a reading measure; the rules and logic changes use the full width.
+ * The agent's explanation, always in the same order, in blocks divided by hairlines. Every part
+ * has the same heading style. Short parts (responsibility, what changed, why, related files, the
+ * behavioral changes it belongs to) are rows: heading in a label column, content beside it at a
+ * reading measure. Logic changes span the full width, since before and after need the room.
  */
 .explain {
+  --explain-label: 13rem;
   container-type: inline-size;
 }
-.explain__part {
+.explain__part,
+.explain__rows {
   padding: var(--space-5) 0;
   border-bottom: 1px solid var(--border);
+}
+.explain > :last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.explain__rows {
+  display: grid;
+  gap: var(--space-4);
+}
+.explain__rows > .explain__part {
+  padding: 0;
+  border-bottom: 0;
+}
+.explain__part--row > .explain__title {
+  margin-bottom: 4px;
+}
+@container (min-width: 760px) {
+  .explain__part--row {
+    display: grid;
+    grid-template-columns: var(--explain-label) minmax(0, 1fr);
+    column-gap: var(--space-5);
+    align-items: baseline;
+  }
+  .explain__part--row > .explain__title {
+    margin: 0;
+  }
+  .explain__part--row > :not(.explain__title) {
+    grid-column: 2;
+  }
+}
+
+/*
+ * A file has two major sections, its explanation and its code, each under the same heading row
+ * and separated by a divider; the explanation's own parts use hairlines and smaller headings.
+ */
+.file__explain,
+.file__diff {
+  margin-top: var(--space-6);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-strong);
+  scroll-margin-top: 96px;
+}
+.file__head + .file__explain,
+.file__head + .file__diff {
+  margin-top: var(--space-2);
+  border-top: 0;
+}
+.file-section__title {
+  margin: 0;
+  color: var(--fg);
+  font-size: var(--text-md);
+  font-weight: 620;
+  letter-spacing: -0.008em;
+}
+.explain-bar__toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  width: 100%;
+  min-height: 40px;
+  padding: var(--space-1) 0;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+.explain-bar__toggle .chevron {
+  color: var(--fg-subtle);
+  transition: transform 160ms var(--ease);
+}
+.explain-bar__toggle:hover .chevron {
+  color: var(--fg);
+}
+.explain-bar__summary {
+  min-width: 0;
+  font-weight: 400;
+  overflow: hidden;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.explain-bar__key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--fg-subtle);
+  font-size: var(--text-sm);
+}
+.explain-bar__toggle:hover .explain-bar__key {
+  color: var(--fg);
+}
+
+/* Links to the behavioral changes this file is part of, on the overview. */
+.part-of {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.part-of__link {
+  color: var(--accent);
+  font-weight: 520;
+  text-decoration: none;
+}
+.part-of__link:hover {
+  text-decoration: underline;
+}
+.part-of__where {
+  color: var(--fg-subtle);
+  font-weight: 400;
+}
+
+/* Back to the explanation, once the reader is well into a long diff. */
+.back-to {
+  position: fixed;
+  right: var(--space-5);
+  bottom: var(--space-5);
+  z-index: 15;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 9px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface-raised);
+  box-shadow: var(--shadow);
+  color: var(--fg);
+  font-size: var(--text-sm);
+  font-weight: 540;
+  cursor: pointer;
+  animation: back-to-in 160ms var(--ease);
+}
+.back-to:hover {
+  background: var(--surface-hover);
+}
+@keyframes back-to-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .back-to {
+    animation: none;
+  }
 }
 /* A heading with a control at its right, like the diff's. */
 .explain__titlebar {
@@ -2246,16 +2814,17 @@ code {
 .explain__titlebar .text-button {
   font-size: var(--text-sm);
 }
+/* One heading style for every part: body size, semibold, full ink. */
 .explain__title {
-  margin-bottom: var(--space-2);
+  margin-bottom: var(--space-3);
   color: var(--fg);
-  font-size: var(--text-md);
-  font-weight: 600;
-  letter-spacing: -0.005em;
+  font-size: var(--text-base);
+  font-weight: 620;
+  line-height: 1.6;
 }
 .explain__text,
 .explain__bullets {
-  max-width: 80ch;
+  max-width: 76ch;
   color: var(--fg-body);
   overflow-wrap: anywhere;
   text-wrap: pretty;
@@ -2285,13 +2854,16 @@ code {
   margin-top: var(--space-4);
 }
 .explain__more {
+  justify-self: start;
   margin-top: var(--space-2);
   font-size: var(--text-sm);
 }
 
 /*
- * Logic changes: a quiet framed row each, opened with its chevron. The number before the title is
- * the one the diff's gutter repeats; "Show in diff" always sits at the right.
+ * Logic changes: a quiet framed row each, opened with its chevron, across the full width. The
+ * number before the title is the one the diff's gutter repeats; "Show in diff" follows the title,
+ * so it reads as part of that change. Prose inside keeps a reading measure; before and after
+ * share the width.
  */
 .logic {
   display: grid;
@@ -2312,13 +2884,14 @@ code {
 }
 .logic__head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
+  gap: 0 var(--space-2);
   padding-right: var(--space-4);
 }
 .logic__toggle {
   display: flex;
-  flex: 1;
+  flex: 0 1 auto;
   align-items: baseline;
   gap: var(--space-2);
   min-width: 0;
@@ -2341,16 +2914,27 @@ code {
 .logic__toggle:hover .chevron {
   color: var(--fg);
 }
+/* One step below the part heading: same size, medium weight. */
 .logic__title {
   min-width: 0;
-  font-size: 15px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
+  font-size: var(--text-base);
+  font-weight: 540;
+  overflow-wrap: break-word;
 }
 .logic__kind {
   color: var(--fg-subtle);
   font-size: var(--text-sm);
-  white-space: nowrap;
+}
+/* Narrow screens: the title takes the row, "Show in diff" moves under it. */
+@media (max-width: 720px) {
+  .logic__toggle {
+    flex-basis: 100%;
+    flex-wrap: wrap;
+  }
+  .logic__show,
+  .logic__nolink {
+    margin: 0 0 var(--space-3) 37px;
+  }
 }
 .logic__no,
 .line__mark {
@@ -2365,7 +2949,7 @@ code {
   background: var(--surface-raised);
   color: var(--fg-muted);
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -2379,6 +2963,28 @@ code {
   flex: none;
   font-size: var(--text-sm);
   white-space: nowrap;
+}
+/* The way from an explanation to its code: a small framed button, easy to find and hit. */
+.logic__show {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-sm);
+  color: var(--accent);
+  font-weight: 520;
+  cursor: pointer;
+}
+.logic__show:hover {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+}
+.logic__line {
+  color: var(--fg-muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
 }
 .logic__nolink {
   color: var(--fg-subtle);
@@ -2421,19 +3027,19 @@ code {
 }
 .logic__side p,
 .logic__text {
-  max-width: 80ch;
+  max-width: 76ch;
   color: var(--fg-body);
   overflow-wrap: anywhere;
   text-wrap: pretty;
 }
 .logic__why {
-  max-width: 90ch;
+  max-width: 76ch;
   margin-top: var(--space-3);
   color: var(--fg-muted);
   text-wrap: pretty;
 }
 .logic__why-label {
-  color: var(--fg-subtle);
+  color: var(--fg);
   font-weight: 600;
 }
 @container (min-width: 720px) {
@@ -2488,28 +3094,15 @@ code {
   color: var(--fg-subtle);
 }
 
-.compare {
-  max-width: 1320px;
-  margin-top: var(--space-4);
-}
-.compare__kind {
-  margin-right: var(--space-2);
-  color: var(--fg-subtle);
-  font-weight: 400;
-}
-
 /* ---------- Diff ---------- */
 
-/* The code: its own section after the explanation's last rule, framed as the one boxed thing. */
-.file__diff {
-  margin-top: var(--space-5);
-}
 .diff-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2) var(--space-3);
-  padding-bottom: var(--space-3);
+  min-height: 40px;
+  padding: var(--space-1) 0 var(--space-3);
 }
 .diff-bar__title {
   margin: 0;
@@ -2640,6 +3233,34 @@ code {
   color: var(--fg-subtle);
 }
 
+/* Syntax colours (highlight.ts). Comments are italic so they read as asides in either theme. */
+.tok--kw,
+.tok--tag {
+  color: var(--syn-kw);
+}
+.tok--str {
+  color: var(--syn-str);
+}
+.tok--num,
+.tok--lit {
+  color: var(--syn-num);
+}
+.tok--com {
+  color: var(--syn-com);
+  font-style: italic;
+}
+.tok--fn {
+  color: var(--syn-fn);
+}
+.tok--type,
+.tok--attr {
+  color: var(--syn-type);
+}
+.tok--head {
+  color: var(--fg);
+  font-weight: 600;
+}
+
 /* Gutter markers: the number of the explanation that covers these lines. */
 .line__gutter {
   width: 1%;
@@ -2701,14 +3322,15 @@ code {
   color: var(--fg-subtle);
 }
 
-.files-view .view__foot {
-  margin-top: var(--space-5);
+.file__change--none {
   color: var(--fg-subtle);
-  font-size: var(--text-sm);
+}
+.file__note--warn {
+  margin-bottom: var(--space-2);
+  color: var(--warn);
 }
 
 /* ---------- Narrow screens ---------- */
-
 
 /* The sidebar becomes a bar across the top. */
 @media (max-width: 860px) {
@@ -2744,10 +3366,8 @@ code {
   .sidenav--views .sidenav__item[aria-current="page"] {
     background: var(--accent-soft);
   }
-  .sidenav__label,
   .sidenav__marker,
-  .sidenav .kbd,
-  .sidenav__item--button {
+.sidenav .kbd {
     display: none;
   }
   .sidebar__foot {
@@ -2760,15 +3380,95 @@ code {
   }
 }
 
-@media (max-width: 720px) {
-  .run-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas:
-      "repo status"
-      "summary summary";
+/* Below this the fixed columns would squeeze the title, so each row stacks: title, then facts. */
+@media (max-width: 1180px) {
+  /* Stacked rows have no columns for headings to label. */
+  .runs-columns {
+    display: none;
   }
-  .flows {
-    grid-template-columns: minmax(0, 1fr);
+  .run-row,
+  .run-list--repos .run-row {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "main main main"
+      "status files time";
+    row-gap: var(--space-2);
+    column-gap: var(--space-3);
+  }
+  .run-list--repos .run-row {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "main main main main"
+      "status repo files time";
+  }
+  .run-status {
+    flex-direction: row;
+    align-items: baseline;
+    gap: var(--space-2);
+  }
+  .run-status__note {
+    padding-left: 0;
+  }
+}
+
+@media (max-width: 720px) {
+  /* Facts wrap freely here, so they are spaced rather than separated by dots. */
+  .run-head__meta {
+    column-gap: var(--space-3);
+  }
+  .run-head__meta > *:not(:last-child)::after,
+  .run-head__meta .run-status__note::before {
+    content: none;
+  }
+  .run-head__meta .run-status {
+    gap: var(--space-3);
+  }
+  /* Phones: status, files and time under the title; the status may wrap, the repository goes. */
+  .run-row,
+  .run-list--repos .run-row {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "main main main"
+      "status files time";
+  }
+  .run-row__repo {
+    display: none;
+  }
+  .run-status {
+    flex-wrap: wrap;
+    column-gap: var(--space-2);
+  }
+  .run-row__summary {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+  .runs-toolbar .select:first-of-type {
+    margin-left: 0;
+  }
+  /* The two menus share one row on a phone. */
+  .runs-toolbar .select,
+  .select__control,
+  .select select {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
+    width: 100%;
+  }
+  .runs-search {
+    flex-basis: 100%;
+    max-width: none;
+  }
+  /* The options name themselves ("All repositories", "Newest first"), so the labels can go. */
+  .select__label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .meta__row {
     grid-template-columns: minmax(0, 1fr);
@@ -2803,10 +3503,9 @@ code {
       height 260ms var(--ease);
   }
   .disclosure__panel:not([hidden]) .disclosure__body,
-  .logic__body:not([hidden]),
-  .hunk__body,
-  .shortcuts,
-  .seq__rows {
+.logic__body:not([hidden]),
+.hunk__body,
+.shortcuts {
     animation: reveal 180ms var(--ease);
   }
   @keyframes reveal {
@@ -2820,16 +3519,14 @@ code {
     transition: transform 140ms var(--ease);
   }
   .run-row,
-  .tree__file,
-  .tree__dir,
-  .step,
-  .sidenav__item,
-  .sidenav .kbd,
-  .disclosure__toggle,
-  .seq__lane,
-  .seq__row,
-  .segmented button,
-  .filters__item {
+.tree__file,
+.tree__dir,
+.step,
+.sidenav__item,
+.sidenav .kbd,
+.disclosure__toggle,
+.segmented button,
+.filters__item {
     transition:
       background-color 130ms ease,
       border-color 130ms ease,
@@ -2857,12 +3554,40 @@ code {
       box-shadow 130ms ease,
       color 130ms ease;
   }
-  .badge--live .badge__dot {
+  .badge--live .badge__dot,
+  .status--live::after {
     animation: live-pulse 1.6s ease-in-out infinite;
   }
   @keyframes live-pulse {
     50% {
       opacity: 0.35;
     }
+  }
+}
+
+.activity__intro {
+  margin-bottom: var(--space-3);
+  font-size: var(--text-sm);
+}
+
+/* Avoid a lone word on the last line of short paragraphs and list items. */
+.page-subtitle,
+.summary__points li,
+.summary__text,
+.actions li,
+.risks li,
+.flag__body,
+.bhv__summary,
+.bhv__steps li,
+.impact-card__text,
+.activity__intro,
+.details__note {
+  text-wrap: pretty;
+}
+
+/* Keyboard hints mean nothing on touch-sized screens. */
+@media (max-width: 720px) {
+  .explain-bar__key .kbd {
+    display: none;
   }
 }

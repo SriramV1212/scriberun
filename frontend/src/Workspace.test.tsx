@@ -138,22 +138,24 @@ afterEach(() => {
 });
 
 describe("run list for observed runs", () => {
-  it("shows the live state, changed-file count and the prompt when there is no report", async () => {
+  it("shows one live status, the changed-file count and a title from the prompt when there is no report", async () => {
     mockApi({ "/api/runs": [summaryOf()] });
     render(<App />);
-    const link = await screen.findByRole("link", { name: /sample-repo/ });
+    const link = await screen.findByRole("link", { name: /Reject empty names in greet\(\)/ });
     expect(within(link).getByText("Running")).toBeInTheDocument();
-    expect(within(link).getByText("Report pending")).toBeInTheDocument();
-    expect(within(link).getByText("3 files changed")).toBeInTheDocument();
-    expect(within(link).getByText("Prompt:")).toBeInTheDocument();
-    expect(within(link).getByText(PROMPT)).toBeInTheDocument();
+    expect(link).not.toHaveTextContent("Report pending");
+    expect(within(link).getByText("3 files")).toHaveAttribute("title", "3 files changed");
+    // Marked as the prompt, so it is never mistaken for the agent's description.
+    expect(within(link).getByText("Prompt")).toBeInTheDocument();
+    expect(within(link).getByText("Reject empty names in greet()")).toBeInTheDocument();
+    expect(within(link).getByText("Then add a test.")).toBeInTheDocument();
   });
 
-  it("calls a stopped run without a report 'Analysis unavailable', not a failure", async () => {
+  it("calls a stopped run without a report 'Analysis unavailable', and never shows the normal stop", async () => {
     mockApi({ "/api/runs": [summaryOf({ state: "stopped" })] });
     render(<App />);
-    const link = await screen.findByRole("link", { name: /sample-repo/ });
-    expect(within(link).getByText("Stopped")).toBeInTheDocument();
+    const link = await screen.findByRole("link", { name: /Reject empty names/ });
+    expect(link).not.toHaveTextContent("Stopped");
     expect(within(link).getByText("Analysis unavailable")).toBeInTheDocument();
   });
 
@@ -169,47 +171,54 @@ describe("run list for observed runs", () => {
     expect(await screen.findByText("Interrupted")).toBeInTheDocument();
     expect(screen.getByText("Errored")).toBeInTheDocument();
     expect(screen.getByText("No recent activity")).toBeInTheDocument();
-    expect(screen.getByText("1 file changed")).toBeInTheDocument();
+    // The reported outcome stays the status; the abnormal ending is a note beside it.
+    expect(screen.getAllByText("Analysis unavailable")).toHaveLength(3);
+    expect(screen.getByText("1 file")).toBeInTheDocument();
   });
 });
 
 
-/** Open a collapsed section by its toggle and return its panel. */
-async function expand(name: RegExp | string, scope: HTMLElement = document.body) {
-  const toggle = within(scope).getByRole("button", { name });
-  await userEvent.click(toggle);
-  expect(toggle).toHaveAttribute("aria-expanded", "true");
-  return document.getElementById(toggle.getAttribute("aria-controls")!)!;
+/** Open the Details panel from the run header and return it. */
+async function openDetails() {
+  await userEvent.click(screen.getByRole("button", { name: "Details" }));
+  return screen.getByRole("dialog", { name: "Run details" });
 }
+
+const testStatus = () => within(screen.getByLabelText("Run status")).getByRole("button", { name: /test|check/i });
 
 describe("workspace shell", () => {
   it("gives one status line: the observed state while running, and no report status yet", async () => {
     await openRun();
     const meta = screen.getByLabelText("Run status");
-    expect(within(meta).getByText("Running")).toHaveAttribute("title", "Claude Code is working. This page updates live.");
+    expect(within(meta).getByText("Running").closest(".run-status")).toHaveAttribute(
+      "title",
+      "Claude Code is working. This page updates live. The agent has not reported yet.",
+    );
     expect(meta).not.toHaveTextContent("Analysis unavailable");
     expect(within(meta).getByRole("link", { name: "3 files changed" })).toHaveAttribute("href", `#/runs/${RUN_ID}/files`);
     expect(meta).toHaveTextContent("+7 −9");
+    expect(meta).toHaveTextContent(/Started/);
     expect(screen.getByText(/has not reported yet/)).toBeInTheDocument();
-    expect(screen.getByText(/The observed changes and diffs are under Files/)).toBeInTheDocument();
+    expect(screen.getByText(/The observed changes and diffs are in/)).toHaveTextContent("The observed changes and diffs are in Files.");
+    expect(screen.getByRole("link", { name: "Files" })).toHaveAttribute("href", `#/runs/${RUN_ID}/files`);
   });
 
   it("does not spend a word on a normal stop, but names an abnormal one", async () => {
-    await openRun(standardRoutes(detailOf({ state: "stopped" })));
+    await openRun(standardRoutes(detailOf({ state: "stopped", stopped_at: "2026-11-12T10:01:05Z" })));
     const meta = screen.getByLabelText("Run status");
     expect(meta).not.toHaveTextContent("Stopped");
     expect(meta).toHaveTextContent("Analysis unavailable");
+    expect(meta).toHaveTextContent(/Finished/);
     cleanup();
     await openRun(standardRoutes(detailOf({ state: "interrupted" })));
     expect(screen.getByLabelText("Run status")).toHaveTextContent("Interrupted");
   });
 
-  it("shows the changed-file count in the sidebar and says when observed tests failed", async () => {
+  it("shows the changed-file count in the sidebar and names failed observed tests in the header", async () => {
     await openRun(standardRoutes(reported()));
     expect(tab("Files")).toHaveTextContent("Files3");
-    await waitFor(() =>
-      expect(within(screen.getByLabelText("Run status")).getByText("1 observed test run failed")).toBeInTheDocument(),
-    );
+    await waitFor(() => expect(testStatus()).toHaveTextContent("1 of 1 test command failed"));
+    expect(testStatus()).toHaveClass("test-status--bad");
   });
 
   it("opens the view named in the link, so views can be bookmarked", async () => {
@@ -221,7 +230,7 @@ describe("workspace shell", () => {
   it("sends links to the former Verification view to the overview", async () => {
     await openRun(standardRoutes(), "verification");
     expect(tab("Overview")).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("region", { name: "Tests" })).toBeInTheDocument();
+    expect(testStatus()).toBeInTheDocument();
   });
 
   it("switches views from the keyboard and from the sidebar", async () => {
@@ -233,14 +242,15 @@ describe("workspace shell", () => {
     expect(window.location.hash).toBe(`#/runs/${RUN_ID}/files`);
     await userEvent.click(tab("Overview"));
     await waitFor(() => expect(window.location.hash).toBe(`#/runs/${RUN_ID}`));
-    expect(screen.getByRole("region", { name: "Tests" })).toBeInTheDocument();
+    expect(screen.getByText(/has not reported yet/)).toBeInTheDocument();
   });
 
   it("does not treat typing in the filter as shortcuts", async () => {
     await openRun(standardRoutes(), "files");
-    await userEvent.type(screen.getByRole("searchbox", { name: "Filter files" }), "12jks");
+    await userEvent.type(screen.getByRole("searchbox", { name: "Filter files" }), "12jksd");
     expect(tab("Files")).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("searchbox", { name: "Filter files" })).toHaveValue("12jks");
+    expect(screen.getByRole("searchbox", { name: "Filter files" })).toHaveValue("12jksd");
+    expect(screen.queryByRole("dialog", { name: "Run details" })).toBeNull();
   });
 
   it("lists the keyboard shortcuts on request", async () => {
@@ -249,6 +259,7 @@ describe("workspace shell", () => {
     await userEvent.keyboard("?");
     const dialog = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
     expect(dialog).toHaveTextContent("Overview, Files");
+    expect(dialog).toHaveTextContent("Run details");
     expect(dialog).toHaveTextContent("Show the next explained change in the diff");
     expect(dialog).toHaveTextContent("Side-by-side or inline diff");
     await userEvent.keyboard("{Escape}");
@@ -256,121 +267,134 @@ describe("workspace shell", () => {
   });
 });
 
+describe("details panel", () => {
+  it("opens from the header and the d key, lives in the address and closes with Escape", async () => {
+    await openRun();
+    const button = screen.getByRole("button", { name: "Details" });
+    await userEvent.click(button);
+    const panel = screen.getByRole("dialog", { name: "Run details" });
+    expect(panel).toHaveAttribute("aria-modal", "true");
+    expect(window.location.hash).toBe(`#/runs/${RUN_ID}?details=1`);
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Run details" })).toBeNull();
+    expect(window.location.hash).toBe(`#/runs/${RUN_ID}`);
+    await userEvent.keyboard("d");
+    expect(screen.getByRole("dialog", { name: "Run details" })).toBeInTheDocument();
+    await userEvent.click(within(screen.getByRole("dialog", { name: "Run details" })).getByRole("button", { name: /Close details/ }));
+    expect(screen.queryByRole("dialog", { name: "Run details" })).toBeNull();
+  });
+
+  it("holds the prompt, tests, activity, run metadata and an explanation of what changed means", async () => {
+    await openRun(standardRoutes(detailOf({ state: "stopped", stopped_at: "2026-11-12T10:01:05Z" })));
+    expect(screen.queryByText("Verified")).toBeNull();
+    const panel = await openDetails();
+    const parts = within(panel).getAllByRole("region").map((r) => r.getAttribute("aria-label"));
+    expect(parts.slice(0, 4)).toEqual(["Prompt", "Tests and checks", "Activity", "Run"]);
+    expect(within(panel).getByText(PROMPT)).toBeVisible();
+    expect(within(panel).getByText(/An exit code shows how a command ended, not that the code is correct/)).toBeVisible();
+    const run = within(panel).getByRole("region", { name: "Run" });
+    expect(within(run).getByText("1 min 5 s")).toBeVisible();
+    expect(within(run).getByText("claude-session-1")).toBeInTheDocument();
+    expect(within(run).getByText("12 files tracked")).toBeInTheDocument();
+    expect(run).toHaveTextContent("ScribeRun records what changed, not who changed it.");
+  });
+
+  it("shortens a long prompt until asked for all of it", async () => {
+    const long = `${"word ".repeat(150)}the very end`;
+    await openRun(standardRoutes(detailOf({ prompt: long })));
+    const prompt = within(await openDetails()).getByRole("region", { name: "Prompt" });
+    expect(prompt).not.toHaveTextContent("the very end");
+    await userEvent.click(within(prompt).getByRole("button", { name: "Show the full prompt" }));
+    expect(prompt).toHaveTextContent("the very end");
+  });
+
+  it("lists every tool call in order, with filters", async () => {
+    await openRun();
+    const region = within(await openDetails()).getByRole("region", { name: "Activity" });
+    expect(region).toHaveTextContent("3 tool calls, updating live.");
+    const items = within(within(region).getByRole("list", { name: "Tool activity" })).getAllByRole("listitem");
+    expect(items.map((li) => li.querySelector(".activity__summary")?.textContent)).toEqual([
+      "Read greeter.py",
+      "Edit greeter.py",
+      "$ uv run pytest -q",
+    ]);
+    expect(within(items[2]).getByText("Failed · exit 1")).toBeInTheDocument();
+    expect(within(items[2]).getByText("Test run")).toBeInTheDocument();
+
+    const filters = within(region).getByRole("group", { name: "Filter activity" });
+    await userEvent.click(within(filters).getByRole("button", { name: /^Failed 1/ }));
+    const list = () => within(region).getByRole("list", { name: "Tool activity" });
+    expect(within(list()).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(list()).getByText("$ uv run pytest -q")).toBeInTheDocument();
+    await userEvent.click(within(filters).getByRole("button", { name: /^Edits 1/ }));
+    expect(within(list()).getByText("Edit greeter.py")).toBeInTheDocument();
+    expect(within(list()).queryByText("$ uv run pytest -q")).toBeNull();
+  });
+
+  it("says when only the latest events are shown", async () => {
+    await openRun(standardRoutes(detailOf(), { [`/api/runs/${RUN_ID}/events`]: { ...eventList, total: 900 } }));
+    const panel = await openDetails();
+    expect(within(panel).getByText(/Showing the latest 3 of 900 events/)).toBeVisible();
+  });
+
+  it("explains a failed events request instead of claiming no tests ran", async () => {
+    const routes = standardRoutes();
+    delete routes[`/api/runs/${RUN_ID}/events`];
+    mockApi(routes);
+    window.location.hash = `#/runs/${RUN_ID}`;
+    render(<App />);
+    await waitFor(() => expect(testStatus()).toHaveTextContent("Test status unavailable"));
+    const panel = await openDetails();
+    expect(within(panel).getAllByText(/Cannot load activity/).length).toBeGreaterThan(0);
+  });
+
+  it("keeps token usage out of sight unless development metrics are on", async () => {
+    await openRun();
+    await openDetails();
+    expect(screen.queryByRole("button", { name: /Token usage/ })).toBeNull();
+  });
+});
+
 describe("overview of an observed run", () => {
-  it("says quietly how many observed files the report explains, counted by path", async () => {
+  it("says how many observed files have no explanation, counted by path", async () => {
     // Three files were observed; the report explains one of them and one file that never changed.
     const run = reported({ file_notes: [noteOf("greeter.py"), noteOf("docs/never-changed.md")] });
     await openRun(standardRoutes(run));
-    const lead = screen.getByRole("region", { name: "Summary" });
-    expect(await within(lead).findByText("1 of 3 files explained.")).toBeInTheDocument();
+    const summary = screen.getByRole("region", { name: "Summary" });
+    expect(await within(summary).findByText("2 of 3 changed files have no explanation; their diffs are in Files.")).toBeInTheDocument();
     // Coverage is a fact, not a warning: no alert, nothing to act on.
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("keeps run details collapsed and never presents a stopped run as verified", async () => {
-    await openRun(standardRoutes(detailOf({ state: "stopped", stopped_at: "2026-11-12T10:01:05Z" })));
-    expect(screen.queryByText("Verified")).toBeNull();
-    const commands = await expand(/^Show the 1 command/);
-    expect(within(commands).getByText(/An exit code shows how a command ended, not that the code is correct/)).toBeVisible();
-    const details = await expand("Run details");
-    expect(within(details).getByText("1 min 5 s")).toBeVisible();
-    expect(within(details).getByText("claude-session-1")).toBeInTheDocument();
-    expect(within(details).getByText("12 files tracked")).toBeInTheDocument();
-  });
-
-  it("titles a run without a report from its prompt and keeps the prompt one click away", async () => {
+  it("titles a run without a report from its prompt", async () => {
     await openRun();
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Reject empty names in greet().");
-    const prompt = await expand("Prompt");
-    expect(within(prompt).getByText(PROMPT)).toBeVisible();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Reject empty names in greet()");
   });
 
-  it("shortens a long prompt until asked for all of it", async () => {
-    const long = `${"word ".repeat(120)}the very end`;
-    await openRun(standardRoutes(detailOf({ prompt: long })));
-    const prompt = await expand("Prompt");
-    expect(prompt).not.toHaveTextContent("the very end");
-    await userEvent.click(within(prompt).getByRole("button", { name: "Show full prompt" }));
-    expect(prompt).toHaveTextContent("the very end");
-  });
-
-  it("never ranks files by size when no priorities were reported", async () => {
-    await openRun();
-    expect(screen.queryByRole("region", { name: "Review first" })).toBeNull();
-    expect(screen.queryByText(/most changed lines/)).toBeNull();
-  });
-
-  it("lists review priorities by consequence, high ones first, each with what to check and where", async () => {
+  it("shows only actions the developer must take, never review priorities or routine steps", async () => {
     const run = reported({
       schema_version: 2,
       review_guide: {
         items: [
-          {
-            title: "Callers that pass an empty name now fail",
-            why: "greet('') used to return a string; it now raises.",
-            check: "Search for callers that pass user input unchecked.",
-            path: "docs/usage.md",
-            symbol: null,
-            high: false,
-          },
-          {
-            title: "Validation happens before formatting",
-            why: "An empty name reached the formatter.",
-            check: "The check covers empty and whitespace-only names.",
-            path: "greeter.py",
-            symbol: "greet",
-            high: true,
-          },
+          { title: "Validation happens before formatting", why: "An empty name reached the formatter.", check: "Both cases.", path: "greeter.py", symbol: "greet", high: true },
         ],
-        start_here: [],
-        next_actions: ["Decide whether whitespace-only names should be rejected.", "Update the usage guide."],
+        start_here: [{ path: "greeter.py", symbol: "greet", why: "The validation branch is the whole change.", priority: "high" }],
+        next_actions: ["Commit the changes.", "Set GREETING_STRICT=1 in production.", "Review the diff.", "Run the migration."],
       },
     });
     await openRun(standardRoutes(run));
-    const region = screen.getByRole("region", { name: "Review first" });
-    const items = within(region).getAllByRole("listitem");
-    expect(items.map((li) => within(li).getByRole("heading").textContent)).toEqual([
-      "Validation happens before formatting",
-      "Callers that pass an empty name now fail",
-    ]);
-    expect(items[0]).toHaveTextContent("High");
-    expect(items[0]).toHaveTextContent("An empty name reached the formatter.");
-    expect(items[0]).toHaveTextContent(/Check:\s*The check covers empty and whitespace-only names\./);
-    expect(items[1]).not.toHaveTextContent("High");
-    expect(items[1]).toHaveTextContent("no change observed");
-
-    const actions = within(screen.getByRole("region", { name: "Next steps" })).getByRole("list");
-    expect(actions.tagName).toBe("OL");
-    expect(within(actions).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-      "Decide whether whitespace-only names should be rejected.",
-      "Update the usage guide.",
-    ]);
-
-    await userEvent.click(within(items[0]).getByRole("link", { name: /greeter\.py/ }));
-    await waitFor(() => expect(window.location.hash).toBe(`#/runs/${RUN_ID}/files?file=greeter.py`));
-    expect(await screen.findByRole("article", { name: "File greeter.py" })).toBeInTheDocument();
-  });
-
-  it("shows an older report's review guide without its Low level", async () => {
-    const run = reported({
-      schema_version: 2,
-      review_guide: {
-        items: [],
-        start_here: [
-          { path: "tests/test_greeter.py", symbol: null, why: "Check the new cases.", priority: "low" },
-          { path: "greeter.py", symbol: "greet", why: "The validation branch is the whole change.", priority: "high" },
-        ],
-        next_actions: [],
-      },
-    });
-    await openRun(standardRoutes(run));
-    const items = within(screen.getByRole("region", { name: "Review first" })).getAllByRole("listitem");
-    expect(items.map((li) => within(li).getByRole("heading").textContent)).toEqual([
-      "The validation branch is the whole change.",
-      "Check the new cases.",
-    ]);
-    expect(items[0]).toHaveTextContent("High");
-    expect(screen.queryByText(/^Low/)).toBeNull();
+    const actions = screen.getByRole("region", { name: "Action required" });
+    // The observed failing test comes first, marked as observed; routine steps are dropped.
+    await waitFor(() =>
+      expect(within(actions).getAllByRole("listitem").map((li) => li.textContent?.trim())).toEqual([
+        "Observed Fix the failing test command uv run pytest -q (exit 1)",
+        "Set GREETING_STRICT=1 in production.",
+        "Run the migration.",
+      ]),
+    );
+    expect(screen.queryByRole("region", { name: "Review first" })).toBeNull();
+    expect(screen.queryByText("Validation happens before formatting")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Key files" })).toBeNull();
   });
 
   it("shows the latest activity while the run is live", async () => {
@@ -384,19 +408,22 @@ describe("overview of an observed run", () => {
     expect(screen.queryByRole("region", { name: "Latest activity" })).toBeNull();
   });
 
-  it("still shows the agent's report alongside the observed evidence, without repeating the title", async () => {
-    await openRun(standardRoutes(reported()));
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Added validation to greet().");
+  it("never repeats the title as the summary, and lists the changed files when no behavior changed", async () => {
+    await openRun(standardRoutes(reported({ file_notes: [noteOf("greeter.py")] })));
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Added validation to greet()");
     const summary = screen.getByRole("region", { name: "Summary" });
     // A one-sentence summary is the title, so it is not printed again.
     expect(summary).not.toHaveTextContent("Added validation");
-    expect(summary).toHaveTextContent("Written by the agent.");
-    expect(within(screen.getByRole("region", { name: "Tests" })).getByText("Observed")).toBeInTheDocument();
+    const changes = screen.getByRole("region", { name: "Changes" });
+    const rows = within(changes).getAllByRole("link");
+    expect(rows).toHaveLength(3);
+    expect(within(changes).getByRole("link", { name: /^greeter\.py/ })).toHaveAttribute("href", `#/runs/${RUN_ID}/files?file=greeter.py`);
+    expect(within(changes).getAllByText("No explanation")).toHaveLength(2);
   });
 });
 
-describe("tests and concerns on the overview", () => {
-  it("leads with test outcomes and keeps the raw commands one click away", async () => {
+describe("tests and concerns", () => {
+  it("leads with one test status and keeps the commands in Details", async () => {
     const run = reported({
       schema_version: 2,
       verification: [{ check: "uv run pytest -q", outcome: "passed", evidence: "12 passed" }],
@@ -404,28 +431,31 @@ describe("tests and concerns on the overview", () => {
       invariants: ["greet() never returns an empty greeting."],
     });
     await openRun(standardRoutes(run));
-    const outcome = screen.getByLabelText("Observed test runs");
+    await waitFor(() => expect(testStatus()).toHaveTextContent("1 of 1 test command failed"));
+    // The commands are not on the dashboard.
+    expect(screen.queryByLabelText("Observed test runs")).toBeNull();
+
+    await userEvent.click(testStatus());
+    const panel = screen.getByRole("dialog", { name: "Run details" });
+    const outcome = within(panel).getByLabelText("Observed test runs");
     expect(outcome).toHaveTextContent("1 test run");
     expect(outcome).toHaveTextContent("1 failed");
-    expect(outcome).not.toHaveTextContent("exit 0");
-
-    const commands = await expand("Show the 1 command");
-    expect(within(commands).getByText("$ uv run pytest -q")).toBeVisible();
-    expect(within(commands).getByText("Failed · exit 1")).toBeInTheDocument();
-
+    const tests = within(panel).getByRole("region", { name: "Tests and checks" });
+    expect(within(tests).getByText("$ uv run pytest -q")).toBeVisible();
     // The agent's claim is shown as reported, even though it differs from what was observed,
     // and in plain text: only what ScribeRun recorded gets colour.
-    const claimed = screen.getByRole("region", { name: "Checks reported by the agent" });
-    const result = within(claimed).getByText(/^Reported passed/);
-    expect(result).toHaveTextContent("Reported passed · 12 passed");
-    expect(result).toHaveClass("result");
+    const claimed = within(panel).getByRole("region", { name: "Checks reported by the agent" });
+    const result = within(claimed).getByText(/^Passed/);
+    expect(result).toHaveTextContent("Passed · 12 passed");
     expect(claimed.querySelector(".text-ok, .text-bad")).toBeNull();
-    const limitations = screen.getByRole("region", { name: "Concerns and limitations" });
-    expect(limitations).toHaveTextContent("Only greet() was checked.");
-    expect(limitations).toHaveTextContent("Must stay truegreet() never returns an empty greeting.");
+    await userEvent.keyboard("{Escape}");
+
+    const concerns = screen.getByRole("region", { name: "Concerns and limitations" });
+    expect(concerns).toHaveTextContent("Only greet() was checked.");
+    expect(concerns).toHaveTextContent("Relies ongreet() never returns an empty greeting.");
   });
 
-  it("counts passing and failing test runs separately", async () => {
+  it("counts passing and failing test runs, and never claims a suite passed", async () => {
     const events: EventList = {
       total: 3,
       events: [
@@ -435,13 +465,57 @@ describe("tests and concerns on the overview", () => {
       ],
     };
     await openRun(standardRoutes(detailOf(), { [`/api/runs/${RUN_ID}/events`]: events }));
-    const outcome = screen.getByLabelText("Observed test runs");
-    expect(outcome).toHaveTextContent("3 test runs");
-    expect(outcome).toHaveTextContent("2 ended with exit 0");
-    expect(outcome).toHaveTextContent("1 failed");
+    // pytest failed, then passed on its next run: judged by that last run, not as a failure.
+    expect(testStatus()).toHaveTextContent("2 test commands succeeded");
+    const outcome = within(await openDetails()).getByLabelText("Observed test runs");
+    expect(outcome).toHaveTextContent("3 test runs of 2 commands. Last run of each: 2 succeeded.");
+    cleanup();
+    const failing: EventList = { total: 1, events: [event(1, "$ pytest -q", { tool_name: "Bash", status: "failed", detail: { exit_code: 1, test_run: true } })] };
+    await openRun(standardRoutes(detailOf(), { [`/api/runs/${RUN_ID}/events`]: failing }));
+    expect(testStatus()).toHaveTextContent("1 of 1 test command failed");
+    cleanup();
+    const passing: EventList = { total: 1, events: [event(1, "$ pytest tests/orders -q", { tool_name: "Bash", detail: { exit_code: 0, test_run: true } })] };
+    await openRun(standardRoutes(detailOf(), { [`/api/runs/${RUN_ID}/events`]: passing }));
+    expect(testStatus()).toHaveTextContent("1 test command succeeded");
+    expect(testStatus()).toHaveAttribute("title", expect.stringContaining("does not prove the code is correct"));
   });
 
-  it("gathers what needs attention as concerns, each labelled with its source", async () => {
+  it("does not take a piped test command's exit 0 as passing tests", async () => {
+    const piped: EventList = {
+      total: 1,
+      events: [event(1, "$ uv run pytest -q 2>&1 | tail -2", { tool_name: "Bash", detail: { exit_code: 0, test_run: true } })],
+    };
+    await openRun(standardRoutes(detailOf(), { [`/api/runs/${RUN_ID}/events`]: piped }));
+    expect(testStatus()).toHaveTextContent("Test result unclear");
+    expect(testStatus()).not.toHaveClass("test-status--ok");
+    const tests = within(await openDetails()).getByRole("region", { name: "Tests and checks" });
+    expect(within(tests).getByText("Result unclear · exit 0")).toBeInTheDocument();
+    expect(tests).toHaveTextContent(/a pipe into tail or grep/);
+    cleanup();
+    // With the agent's claim, the claim is shown as a claim, never as observed.
+    await openRun(
+      standardRoutes(reported({ verification: [{ check: "uv run pytest -q", outcome: "passed", evidence: "40 passed" }] }), {
+        [`/api/runs/${RUN_ID}/events`]: piped,
+      }),
+    );
+    expect(testStatus()).toHaveTextContent("1 check reported passed");
+    expect(testStatus()).toHaveAttribute("title", expect.stringContaining("not confirmed"));
+  });
+
+  it("separates a claim from an observation when no test command was seen", async () => {
+    const quiet: EventList = { total: 1, events: [event(1, "Edit greeter.py")] };
+    await openRun(standardRoutes(reported({ verification: [{ check: "pytest", outcome: "passed", evidence: null }] }), { [`/api/runs/${RUN_ID}/events`]: quiet }));
+    expect(testStatus()).toHaveTextContent("1 check reported passed");
+    expect(testStatus()).not.toHaveClass("test-status--ok");
+    cleanup();
+    await openRun(standardRoutes(reported({ verification: [{ check: "browser check", outcome: "unknown", evidence: null }] }), { [`/api/runs/${RUN_ID}/events`]: quiet }));
+    expect(testStatus()).toHaveTextContent("Test outcome unknown");
+    cleanup();
+    await openRun(standardRoutes(reported(), { [`/api/runs/${RUN_ID}/events`]: quiet }));
+    expect(testStatus()).toHaveTextContent("No tests run");
+  });
+
+  it("turns failures and unfinished work into actions, each labelled with its source", async () => {
     const events: EventList = {
       total: 3,
       events: [
@@ -460,95 +534,32 @@ describe("tests and concerns on the overview", () => {
       incomplete_work: ["Docs not updated."],
     });
     await openRun(standardRoutes(run, { [`/api/runs/${RUN_ID}/events`]: events }));
-    const region = screen.getByRole("region", { name: "Concerns and limitations" });
-    const items = within(region).getAllByRole("listitem").filter((li) => li.classList.contains("flag"));
-    // Only what ScribeRun recorded carries a mark; the rest of the page is the agent's report.
-    expect(items.map((li) => [li.querySelector(".observed-mark")?.textContent ?? null, li.querySelector("p")?.textContent])).toEqual([
-      ["Observed", "1 of 1 observed test run failed."],
-      ["Observed", "1 other tool call failed or was interrupted."],
-      [null, "The agent reports the task as incomplete."],
-      [null, "Reported as failed: npm test (2 failed)"],
-      [null, "Outcome unknown: manual check in a browser"],
-      [null, "Incomplete: Docs not updated."],
+    const actions = screen.getByRole("region", { name: "Action required" });
+    const items = within(actions).getAllByRole("listitem");
+    // Only what ScribeRun recorded carries a mark; the rest is the agent's report.
+    expect(items.map((li) => [li.querySelector(".observed-mark")?.textContent ?? null, li.textContent?.trim()])).toEqual([
+      ["Observed", "Observed Fix the failing test command uv run pytest -q (exit 1)"],
+      [null, "Fix the check the agent reports as failed: npm test (2 failed)"],
+      [null, "Finish: Docs not updated."],
     ]);
-    expect(region).not.toHaveTextContent("ruff check"); // a passing check is not a concern
-    const errors = await expand("Show commands", items[1]);
-    expect(within(errors).getByText("$ ls missing")).toBeVisible();
+    const concerns = screen.getByRole("region", { name: "Concerns and limitations" });
+    expect(concerns).toHaveTextContent("The agent reports the task as incomplete.");
+    // A passing check is not a concern, and a failed search is routine, not a risk.
+    expect(screen.getByRole("main")).not.toHaveTextContent("ruff check");
+    expect(screen.getByRole("main")).not.toHaveTextContent("ls missing");
   });
 
-  it("says that nothing flagged is not the same as verified", async () => {
+  it("shows no concerns section when there is nothing to say", async () => {
     const quiet: EventList = { total: 1, events: [event(1, "Edit greeter.py")] };
-    await openRun(
-      standardRoutes(reported({ verification: [{ check: "pytest", outcome: "passed", evidence: null }] }), {
-        [`/api/runs/${RUN_ID}/events`]: quiet,
-      }),
-    );
-    const region = screen.getByRole("region", { name: "Concerns and limitations" });
-    expect(region).toHaveTextContent("Nothing was flagged by ScribeRun or the agent.");
-    expect(region).toHaveTextContent("not the same as the work being verified");
-    expect(screen.getByText(/No test command was recognised/)).toBeInTheDocument();
-    expect(within(region).queryByRole("list")).toBeNull();
-  });
-
-  it("keeps the activity log closed until asked, then lists tool calls in order", async () => {
-    await openRun();
-    const region = screen.getByRole("region", { name: "Activity" });
-    const toggle = within(region).getByRole("button", { name: /Activity log/ });
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(toggle).toHaveTextContent("3 tool calls, updating live");
-    expect(within(region).getByRole("list", { name: "Tool activity", hidden: true })).not.toBeVisible();
-
-    await userEvent.click(toggle);
-    const items = within(within(region).getByRole("list", { name: "Tool activity" })).getAllByRole("listitem");
-    expect(items.map((li) => li.querySelector(".activity__summary")?.textContent)).toEqual([
-      "Read greeter.py",
-      "Edit greeter.py",
-      "$ uv run pytest -q",
-    ]);
-    expect(within(items[2]).getByText("Failed · exit 1")).toBeInTheDocument();
-    expect(within(items[2]).getByText("Test run")).toBeInTheDocument();
-  });
-
-  it("filters the activity log", async () => {
-    await openRun();
-    const region = screen.getByRole("region", { name: "Activity" });
-    await userEvent.click(within(region).getByRole("button", { name: /Activity log/ }));
-    const filters = within(region).getByRole("group", { name: "Filter activity" });
-    await userEvent.click(within(filters).getByRole("button", { name: /^Failed 1/ }));
-    const list = () => within(region).getByRole("list", { name: "Tool activity" });
-    expect(within(list()).getAllByRole("listitem")).toHaveLength(1);
-    expect(within(list()).getByText("$ uv run pytest -q")).toBeInTheDocument();
-    await userEvent.click(within(filters).getByRole("button", { name: /^Edits 1/ }));
-    expect(within(list()).getByText("Edit greeter.py")).toBeInTheDocument();
-    expect(within(list()).queryByText("$ uv run pytest -q")).toBeNull();
-  });
-
-  it("says when only the latest events are shown", async () => {
-    await openRun(standardRoutes(detailOf(), { [`/api/runs/${RUN_ID}/events`]: { ...eventList, total: 900 } }));
-    const log = await expand(/Activity log/);
-    expect(within(log).getByText(/Showing the latest 3 of 900 events/)).toBeVisible();
+    await openRun(standardRoutes(reported(), { [`/api/runs/${RUN_ID}/events`]: quiet }));
+    expect(screen.queryByRole("region", { name: "Concerns and limitations" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Action required" })).toBeNull();
   });
 
   it("treats an errored run as a concern and gives the reason", async () => {
     await openRun(standardRoutes(detailOf({ state: "errored", stop_reason: "rate_limit" })));
     const concerns = screen.getByRole("region", { name: "Concerns and limitations" });
-    expect(within(concerns).getByText(/stopped because of an error \(rate_limit\)/).closest("li")).toHaveTextContent(
-      "Observed",
-    );
-  });
-
-  it("explains a failed events request instead of showing an empty list", async () => {
-    const routes = standardRoutes();
-    delete routes[`/api/runs/${RUN_ID}/events`];
-    mockApi(routes);
-    window.location.hash = `#/runs/${RUN_ID}`;
-    render(<App />);
-    expect((await screen.findAllByText(/Cannot load activity/)).length).toBeGreaterThan(0);
-  });
-
-  it("keeps token usage out of sight unless development metrics are on", async () => {
-    await openRun();
-    expect(screen.queryByRole("button", { name: /Token usage/ })).toBeNull();
+    expect(within(concerns).getByText(/stopped because of an error \(rate_limit\)/).closest("li")).toHaveTextContent("Observed");
   });
 });
 
@@ -623,24 +634,47 @@ describe("files view with the agent's explanations", () => {
     await openRun(standardRoutes(run), "files");
     const explorer = screen.getByRole("navigation", { name: "Changed files" });
     const regions = () => within(explorer).getAllByRole("region").map((g) => g.getAttribute("aria-label"));
-    // What to review first belongs to the overview; the sidebar is the observed file tree.
-    expect(regions()).toEqual(["All files", "Read but not changed"]);
-    // The view still opens on the first file to review.
-    const all = within(explorer).getByRole("region", { name: "All files" });
+    // The observed changes come first; report-only and context files are kept apart.
+    expect(regions()).toEqual(["Changed in this run", "Not changed in this run", "Read for context"]);
+    // The view opens on the first file that changes behavior, by the agent's account.
+    const all = within(explorer).getByRole("region", { name: "Changed in this run" });
+    expect(all).toHaveTextContent(/^Changed in this run 3/);
     expect(within(all).getByTitle("greeter.py")).toHaveAttribute("aria-current", "true");
     expect(screen.getByRole("article", { name: "File greeter.py" })).toBeInTheDocument();
     // The folder tree, as observed, with the agent's note on a folder.
     expect(within(all).getByRole("button", { name: /^tests\// })).toHaveTextContent("tests/Unit tests.");
-    // A file the agent explains but ScribeRun saw no change to is listed, and says so.
-    expect(within(all).getByRole("button", { name: /usage\.md/ })).toHaveAccessibleName(/^No change observed/);
+    // A file the agent explains but ScribeRun saw no change to is not mixed into the changed files.
+    expect(within(all).queryByRole("button", { name: /usage\.md/ })).toBeNull();
+    const reportOnly = within(explorer).getByRole("region", { name: "Not changed in this run" });
+    const fold = within(reportOnly).getByRole("button", { name: /^Not changed in this run/ });
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(fold);
+    expect(within(reportOnly).getByRole("button", { name: /usage\.md/ })).toHaveAccessibleName(/^Not changed in this run/);
     // The agent calling a file cosmetic does not quieten it: that is the agent's judgement.
     expect(within(all).getByRole("button", { name: /legacy\.py/ }).className).toBe("tree__file");
 
-    await userEvent.click(within(explorer).getByRole("button", { name: "Group by function" }));
-    expect(regions()).toEqual(["Core", "Tests", "Docs", "Read but not changed"]);
+    // Folders or the agent's functional groups, chosen with a two-way switch.
+    const arrange = within(explorer).getByRole("group", { name: "Arrange files" });
+    expect(within(arrange).getByRole("button", { name: "Folders" })).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(within(arrange).getByRole("button", { name: "By function" }));
+    expect(within(arrange).getByRole("button", { name: "By function" })).toHaveAttribute("aria-pressed", "true");
+    expect(regions()).toEqual(["Core", "Tests", "Not changed in this run", "Read for context"]);
     expect(within(within(explorer).getByRole("region", { name: "Core" })).getByTitle("greeter.py")).toBeInTheDocument();
-    await userEvent.click(within(explorer).getByRole("button", { name: "Show as folders" }));
+    await userEvent.click(within(arrange).getByRole("button", { name: "Folders" }));
     expect(within(explorer).queryByRole("region", { name: "Core" })).toBeNull();
+  });
+
+  it("keeps every changed file in both views, listing the ones the agent did not group", async () => {
+    const partly = structuredClone(run);
+    partly.report!.file_notes = partly.report!.file_notes.filter((note) => note.path !== "tests/test_greeter.py");
+    await openRun(standardRoutes(partly), "files");
+    const explorer = screen.getByRole("navigation", { name: "Changed files" });
+    const changedFiles = () => [...explorer.querySelectorAll(".tree__file:not(.tree__file--context)")].map((b) => b.getAttribute("title"));
+    const inFolders = changedFiles();
+    await userEvent.click(within(explorer).getByRole("button", { name: "By function" }));
+    expect(within(explorer).getByRole("region", { name: "Not grouped" })).toHaveTextContent("test_greeter.py");
+    expect(changedFiles().sort()).toEqual(inFolders.sort());
+    expect(within(explorer).getByRole("button", { name: "About these groups" })).toBeInTheDocument();
   });
 
   it("puts the file list in the sidebar, under the run's views", async () => {
@@ -650,31 +684,40 @@ describe("files view with the agent's explanations", () => {
     expect(explorer.closest("main")).toBeNull();
   });
 
-  it("opens on the first file to review even when it is not first in the list", async () => {
-    const later = structuredClone(run);
-    later.report!.review_guide.items = [
-      { title: "The test covers empty names", why: "", check: "It fails without the change.", path: "tests/test_greeter.py", symbol: null, high: false },
-    ];
-    await openRun(standardRoutes(later), "files");
-    expect(screen.getByRole("article", { name: "File tests/test_greeter.py" })).toBeInTheDocument();
+  it("hides and shows the whole explanation with one control, and remembers the choice", async () => {
+    await openRun(standardRoutes(run), "files", "?file=greeter.py");
+    const toggle = () => screen.getByRole("button", { name: /^Explanation/ });
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("region", { name: "Agent's explanation of this file" })).toBeInTheDocument();
+    await userEvent.click(toggle());
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("region", { name: "Agent's explanation of this file" })).toBeNull();
+    // The file's header and its diff stay.
+    expect(screen.getByRole("heading", { level: 2, name: "greeter.py" })).toBeInTheDocument();
+    expect(await screen.findByRole("group", { name: "Diff of greeter.py" })).toBeInTheDocument();
+    expect(window.localStorage.getItem("scriberun:explanation")).toBe("hidden");
+    // Moving to another file keeps it hidden; e brings it back.
+    await userEvent.keyboard("{ArrowLeft}");
+    await screen.findByRole("article", { name: "File tests/test_greeter.py" });
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    await userEvent.keyboard("e");
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    window.localStorage.clear();
   });
 
-  it("moves to the next file to review first with r", async () => {
-    const two = structuredClone(run);
-    two.report!.review_guide.items.push({
-      title: "Tests cover the empty name",
-      why: "",
-      check: "The test fails without the change.",
-      path: "tests/test_greeter.py",
-      symbol: null,
-      high: false,
-    });
-    await openRun(standardRoutes(two), "files");
-    expect(screen.getByRole("article", { name: "File greeter.py" })).toBeInTheDocument();
-    await userEvent.keyboard("r");
-    expect(await screen.findByRole("article", { name: "File tests/test_greeter.py" })).toBeInTheDocument();
-    await userEvent.keyboard("r");
-    expect(await screen.findByRole("article", { name: "File greeter.py" })).toBeInTheDocument();
+  it("offers a way back to the explanation once the reader is well into the diff", async () => {
+    await openRun(standardRoutes(run), "files", "?file=greeter.py");
+    const diffSection = screen.getByRole("region", { name: "Observed diff" });
+    expect(screen.queryByRole("button", { name: "Back to explanation" })).toBeNull();
+    vi.spyOn(diffSection, "getBoundingClientRect").mockReturnValue({ top: -2000 } as DOMRect);
+    window.dispatchEvent(new Event("scroll"));
+    const back = await screen.findByRole("button", { name: "Back to explanation" });
+    const explain = screen.getByRole("region", { name: "Explanation" });
+    const scroll = vi.fn();
+    explain.scrollIntoView = scroll;
+    await userEvent.click(back);
+    expect(scroll).toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /^Explanation/ })).toHaveFocus();
   });
 
   it("explains every file in the same order, the essentials visible without a click", async () => {
@@ -909,6 +952,65 @@ describe("files view with the agent's explanations", () => {
     expect(within(pane).getByRole("group", { name: "Diff of old/legacy.py" })).toHaveTextContent("gone");
   });
 
+  it("counts and steps through only the files this run changed", async () => {
+    await openRun(standardRoutes(run), "files", "?file=greeter.py");
+    const pane = screen.getByRole("article", { name: "File greeter.py" });
+    // Three observed files, although the report also explains docs/usage.md.
+    expect(within(pane).getByText(/of 3$/)).toBeInTheDocument();
+    expect(tab("Files")).toHaveTextContent("Files3");
+  });
+
+  it("links a file explained but not changed here to the earlier run of the session that captured it", async () => {
+    const EARLIER = "44444444-4444-4444-8444-444444444444";
+    const resumed = { ...run, created_at: "2026-11-12T10:00:00Z", session_id: "s1" };
+    await openRun(
+      standardRoutes(resumed, {
+        "/api/runs": [
+          summaryOf({ state: "stopped", report_status: "received" }),
+          summaryOf({
+            run_id: EARLIER,
+            state: "interrupted",
+            created_at: "2026-11-12T09:00:00Z",
+            files_changed: 2,
+            prompt_excerpt: "Write the usage guide",
+          }),
+          // Another session's run never counts, even when it changed the same file.
+          summaryOf({ run_id: "33333333-3333-4333-8333-333333333333", session_id: "other", created_at: "2026-11-12T09:30:00Z" }),
+        ],
+        [`/api/runs/${EARLIER}/files`]: fileList([file("docs/usage.md"), file("greeter.py")]),
+      }),
+      "files",
+      "?file=docs%2Fusage.md",
+    );
+    const pane = screen.getByRole("article", { name: "File docs/usage.md" });
+    const link = await within(pane).findByRole("link", { name: "Write the usage guide" });
+    expect(link).toHaveAttribute("href", `#/runs/${EARLIER}/files?file=docs%2Fusage.md`);
+    expect(pane).toHaveTextContent("This run did not change this file. Its captured diff is in an earlier run of this session, which was interrupted");
+    // The open file sits in the report-only group, which opens to show it.
+    const group = screen.getByRole("region", { name: "Not changed in this run" });
+    expect(within(group).getByTitle("docs/usage.md")).toHaveAttribute("aria-current", "true");
+  });
+
+  it("does not credit an earlier run without stored capture data for the file", async () => {
+    const EARLIER = "44444444-4444-4444-8444-444444444444";
+    await openRun(
+      standardRoutes(run, {
+        "/api/runs": [
+          summaryOf({ state: "stopped", report_status: "received" }),
+          summaryOf({ run_id: EARLIER, state: "interrupted", created_at: "2026-11-12T09:00:00Z", files_changed: 1 }),
+        ],
+        [`/api/runs/${EARLIER}/files`]: fileList([file("greeter.py")]),
+      }),
+      "files",
+      "?file=docs%2Fusage.md",
+    );
+    const pane = screen.getByRole("article", { name: "File docs/usage.md" });
+    await waitFor(() =>
+      expect(pane).toHaveTextContent("The agent's report explains this file, but no change to it was captured in this run"),
+    );
+    expect(within(pane).queryByRole("link", { name: /usage/ })).toBeNull();
+  });
+
   it("says so when a file has no explanation or no observed change", async () => {
     const bare = structuredClone(run);
     bare.report!.file_notes = bare.report!.file_notes.filter((note) => note.path !== "old/legacy.py");
@@ -916,10 +1018,14 @@ describe("files view with the agent's explanations", () => {
     expect(screen.getByRole("article", { name: "File old/legacy.py" })).toHaveTextContent(
       "The agent's report does not explain this file.",
     );
+    await userEvent.click(screen.getByRole("button", { name: /^Not changed in this run/ }));
     await userEvent.click(screen.getByRole("button", { name: /usage\.md/ }));
     const pane = await screen.findByRole("article", { name: "File docs/usage.md" });
     expect(pane).toHaveTextContent("Usage guide.");
-    expect(pane).toHaveTextContent("ScribeRun did not observe a change to this file in this run, so there is no diff.");
+    expect(pane).toHaveTextContent("Not changed in this run");
+    expect(pane).toHaveTextContent(
+      "The agent's report explains this file, but no change to it was captured in this run, so there is no diff.",
+    );
   });
 
   it("explains a file from an older report through its components, found by name", async () => {
@@ -960,78 +1066,34 @@ describe("before and after across files", () => {
     ],
   });
 
-  const rows = () =>
-    within(screen.getByRole("list", { name: "Interactions in order" }))
-      .getAllByRole("listitem")
-      .map((li) => li.textContent);
-
-  /** Old links to a behavior change open one of its files, with the comparison open. */
-  const openChange = () => openRun(standardRoutes(run), "behavior", "?change=change-1");
-
-  it("opens a former Behavior link on the change's file, with its comparison open", async () => {
-    await openChange();
+  it("opens a former Behavior link on the change's file", async () => {
+    await openRun(standardRoutes(run), "behavior", "?change=change-1");
     expect(tab("Files")).toHaveAttribute("aria-current", "page");
-    const region = screen.getByRole("region", { name: "Behavior across files" });
-    expect(within(region).getByRole("button", { name: /Empty names are rejected/ })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("article", { name: "File greeter.py" })).toBeInTheDocument();
   });
 
-  it("stays closed on the file until asked for", async () => {
+  it("links a file to its behavioral change on the overview instead of repeating the comparison", async () => {
     await openRun(standardRoutes(run), "files", "?file=greeter.py");
-    const region = screen.getByRole("region", { name: "Behavior across files" });
-    expect(within(region).getByRole("button", { name: /Empty names are rejected/ })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("region", { name: "Behavior across files" })).toBeNull();
+    const part = screen.getByRole("region", { name: "Part of a behavioral change" });
+    const link = within(part).getByRole("link", { name: /Empty names are rejected/ });
+    expect(link).toHaveAttribute("href", `#/runs/${RUN_ID}?behavior=change-1`);
+    await userEvent.click(link);
+    const item = (await screen.findByRole("heading", { name: "Empty names are rejected" })).closest("li")!;
+    expect(item).toHaveClass("bhv--target");
+    expect(tab("Overview")).toHaveAttribute("aria-current", "page");
   });
 
-  it("draws the reported calls between components in order and marks what changed", async () => {
-    await openChange();
-    const diagram = screen.getByRole("region", { name: "Component interactions" });
-    const lanes = within(diagram).getAllByRole("link");
-    expect(lanes.map((a) => a.textContent)).toEqual(["mainfunction", "greetfunction", "check_namefunction"]);
-    // Each component opens the file it lives in.
-    expect(lanes[0]).toHaveAttribute("href", `#/runs/${RUN_ID}/files?file=cli.py`);
-    expect(rows()).toEqual([
-      "main to greet: calls greet(name)Unchanged",
-      "greet: formats the name uncheckedOnly before",
-      "greet to check_name: passes the nameNew",
-      "check_name to greet: raises ValueErrorNew",
-    ]);
-    // Nothing was reported as steps, so the empty before/after columns are not shown.
-    expect(screen.queryByRole("region", { name: "Before and after" })).toBeNull();
-  });
-
-  it("shows the flow as it was before or as it is after", async () => {
-    await openChange();
-    const filter = screen.getByRole("group", { name: "Show interactions" });
-    await userEvent.click(within(filter).getByRole("button", { name: "Before" }));
-    expect(rows()).toEqual(["main to greet: calls greet(name)", "greet: formats the name unchecked"]);
-    await userEvent.click(within(filter).getByRole("button", { name: "After" }));
-    expect(rows()).toEqual([
-      "main to greet: calls greet(name)",
-      "greet to check_name: passes the name",
-      "check_name to greet: raises ValueError",
-    ]);
-  });
-
-  it("dims the calls a pointed-at component takes no part in", async () => {
-    await openChange();
-    const lane = within(screen.getByRole("region", { name: "Component interactions" })).getByRole("link", { name: /check_name/ });
-    await userEvent.hover(lane);
-    const items = within(screen.getByRole("list", { name: "Interactions in order" })).getAllByRole("listitem");
-    expect(items.map((li) => li.classList.contains("seq__row--dim"))).toEqual([true, true, false, false]);
-    await userEvent.unhover(lane);
-    expect(items.some((li) => li.classList.contains("seq__row--dim"))).toBe(false);
-  });
-
-  it("keeps a change that names no file on the overview, as step lists with a tally", async () => {
+  it("keeps a change that names no file on the overview, as its steps", async () => {
     await openRun(standardRoutes(run));
-    const region = screen.getByRole("region", { name: "Before and after" });
-    expect(within(region).queryByRole("button", { name: "Empty names are rejected" })).toBeNull();
-    const panel = await expand("Steps only", region);
-    expect(within(panel).getByLabelText("Summary of the difference")).toHaveTextContent("1 new1 unchanged");
+    const region = screen.getByRole("region", { name: "Behavioral changes" });
+    const change = within(region).getByRole("heading", { name: "Steps only" }).closest("li")!;
+    expect(within(change).getByRole("heading", { name: "After" })).toBeInTheDocument();
+    expect(within(change).queryByRole("list", { name: /^Files for/ })).toBeNull();
   });
 });
 
-describe("affected operations and system impact on the overview", () => {
+describe("behavioral changes and system impact on the overview", () => {
   const op = (id: string, extra: Record<string, unknown> = {}) => ({
     id,
     title: `Operation ${id}`,
@@ -1060,44 +1122,51 @@ describe("affected operations and system impact on the overview", () => {
     ],
   });
 
-  it("lists every operation, linking each to where Files explains it", async () => {
+  it("lists every behavioral change with before and now where reported, linked to its files", async () => {
     await openRun(standardRoutes(run));
-    const region = screen.getByRole("region", { name: "Affected operations" });
-    const items = within(region).getAllByRole("listitem");
-    expect(items.map((li) => li.textContent)).toEqual([
-      "Operation greetWhat changed in greet.",
-      "Operation cleanupRemoved operationWhat changed in cleanup.",
-      "Operation looseNew operationWhat changed in loose.",
+    const region = screen.getByRole("region", { name: "Behavioral changes" });
+    const items = within(region).getAllByRole("listitem").filter((li) => li.classList.contains("bhv"));
+    // Detailed changes first, then the ones only named.
+    expect(items.map((li) => within(li).getByRole("heading", { level: 3 }).textContent)).toEqual([
+      "Operation greet",
+      "Operation loose",
+      "Operation cleanup",
     ]);
-    // A comparison opens on one of its files; an operation listed only by its files opens the first.
-    expect(within(items[0]).getByRole("link")).toHaveAttribute("href", `#/runs/${RUN_ID}/files?change=greet`);
-    expect(within(items[1]).getByRole("link")).toHaveAttribute("href", `#/runs/${RUN_ID}/files?file=old%2Flegacy.py`);
-    // One that names no file has nowhere to go; it is shown below, under Before and after.
-    expect(within(items[2]).queryByRole("link")).toBeNull();
+    const greet = items[0];
+    expect(within(greet).getByRole("heading", { name: "Before" }).parentElement).toHaveTextContent("formats any name");
+    expect(within(greet).getByRole("heading", { name: "After" }).parentElement).toHaveTextContent("checks the name");
+    expect(within(greet).getByRole("link", { name: "greeter.py" })).toHaveAttribute("href", `#/runs/${RUN_ID}/files?file=greeter.py`);
+    // A new behavior has no "before" to compare with; a removed one has no "now".
+    expect(items[1]).toHaveTextContent("New");
+    expect(within(items[1]).getByRole("heading", { name: "How it works" })).toBeInTheDocument();
+    expect(within(items[1]).queryByRole("heading", { name: "Before" })).toBeNull();
+    expect(items[2]).toHaveTextContent("Removed");
+    expect(within(items[2]).getByRole("link", { name: "legacy.py" })).toHaveAttribute("href", `#/runs/${RUN_ID}/files?file=old%2Flegacy.py`);
   });
 
-  it("lists impacts high ones first, each linked to its operation, component or file", async () => {
+  it("lists impacts high ones first, each with the files it touches", async () => {
     await openRun(standardRoutes(run));
-    const items = within(screen.getByRole("region", { name: "System impact" })).getAllByRole("listitem");
+    const items = within(screen.getByRole("region", { name: "System impact" })).getAllByRole("listitem").filter((li) => li.classList.contains("impact-card"));
     expect(items[0]).toHaveTextContent("Business logic");
-    expect(items[0]).toHaveTextContent("High");
-    expect(within(items[0]).getByRole("link", { name: "Operation greet" })).toHaveAttribute("href", `#/runs/${RUN_ID}/files?change=greet`);
-    expect(within(items[1]).getByRole("link", { name: "check_name" })).toHaveAttribute("href", `#/runs/${RUN_ID}/files?file=greeter.py`);
-    expect(within(items[1]).getByRole("link", { name: /greeter\.py/ })).toHaveAttribute("href", `#/runs/${RUN_ID}/files?file=greeter.py`);
+    expect(items[0]).toHaveTextContent("High risk");
+    expect(items[0]).toHaveTextContent("Through Operation greet");
+    // Files come from the impact's operations, components and paths.
+    expect(within(items[0]).getByRole("link", { name: "greeter.py" })).toHaveAttribute("href", `#/runs/${RUN_ID}/files?file=greeter.py`);
+    expect(within(items[1]).getByRole("link", { name: "greeter.py" })).toHaveAttribute("href", `#/runs/${RUN_ID}/files?file=greeter.py`);
+    expect(items[1]).not.toHaveTextContent("High risk");
   });
 
-  it("shows the first three review priorities and the rest on request", async () => {
-    const item = (n: number) => ({ title: `Priority ${n}`, why: "w", check: "c", path: "greeter.py", symbol: null, high: false });
-    await openRun(standardRoutes(reported({ review_guide: { items: [1, 2, 3, 4].map(item), start_here: [], next_actions: [] } })));
-    const region = screen.getByRole("region", { name: "Review first" });
-    expect(within(region).getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Priority 1", "Priority 2", "Priority 3"]);
-    await userEvent.click(within(region).getByRole("button", { name: "Show all 4" }));
-    expect(within(region).getAllByRole("heading", { level: 3 })).toHaveLength(4);
+  it("marks a linked file this run did not change", async () => {
+    const elsewhere = reported({ ...run.report!, operations: [op("greet", { after: ["checks the name"], paths: ["greeter.py", "lib/other.py"] })] });
+    await openRun(standardRoutes(elsewhere));
+    const link = within(screen.getByRole("list", { name: "Files for Operation greet" })).getByRole("link", { name: /other\.py/ });
+    expect(link).toHaveClass("file-link--elsewhere");
+    expect(link).toHaveAccessibleName(/other\.py\s*, not changed in this run/);
   });
 
   it("leaves both sections out for a report without operations or impacts", async () => {
     await openRun(standardRoutes(reported()));
-    expect(screen.queryByRole("region", { name: "Affected operations" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Behavioral changes" })).toBeNull();
     expect(screen.queryByRole("region", { name: "System impact" })).toBeNull();
   });
 });
@@ -1113,7 +1182,7 @@ describe("sidebar", () => {
     render(<App />);
     await screen.findByRole("heading", { level: 1, name: "Runs" });
     const primary = screen.getByRole("navigation", { name: "Primary" });
-    expect(within(primary).getByRole("link", { name: "All runs" })).toHaveAttribute("aria-current", "page");
+    expect(within(primary).getByRole("link", { name: "Runs" })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("navigation", { name: "Run views" })).toBeNull();
     expect(screen.getByRole("button", { name: /Keyboard shortcuts/ })).toBeInTheDocument();
   });
@@ -1127,7 +1196,7 @@ describe("sidebar", () => {
       "Overview",
       "Files",
     ]);
-    await userEvent.click(within(screen.getByRole("navigation", { name: "Primary" })).getByRole("link", { name: "All runs" }));
+    await userEvent.click(within(screen.getByRole("navigation", { name: "Primary" })).getByRole("link", { name: "Runs" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Runs" })).toBeInTheDocument();
   });
 
@@ -1160,6 +1229,21 @@ describe("sidebar", () => {
     cleanup();
     await openRun();
     expect(document.documentElement.dataset.theme).toBe("light");
+  });
+
+  it("can be widened on wide screens, from the keyboard too, and remembers the width", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("min-width") }));
+    await openRun();
+    const handle = screen.getByRole("separator", { name: "Resize sidebar" });
+    expect(handle).toHaveAttribute("aria-valuenow", "288");
+    handle.focus();
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+    expect(handle).toHaveAttribute("aria-valuenow", "320");
+    expect(document.querySelector<HTMLElement>(".app")!.style.getPropertyValue("--sidebar-w")).toBe("320px");
+    expect(window.localStorage.getItem("scriberun:sidebar-width")).toBe("320");
+    await userEvent.dblClick(handle);
+    expect(handle).toHaveAttribute("aria-valuenow", "288");
+    expect(window.localStorage.getItem("scriberun:sidebar-width")).toBeNull();
   });
 
   it("follows the system preference until a choice is made", async () => {
@@ -1235,7 +1319,7 @@ describe("live updates", () => {
     });
     await waitFor(() => expect(within(meta).getByText("Completed")).toBeInTheDocument());
     expect(within(meta).queryByText("Running")).toBeNull();
-    expect(screen.getByRole("region", { name: "Summary" })).toHaveTextContent("Written by the agent.");
+    expect(screen.getByRole("region", { name: "Changes" })).toBeInTheDocument();
   });
 });
 
@@ -1245,7 +1329,10 @@ describe("changes view", () => {
     const tree = screen.getByRole("navigation", { name: "Changed files" });
     // The count is already in the run's status line and the sidebar, so the list does not repeat it.
     expect(within(tree).queryByText(/files changed/)).toBeNull();
-    expect(screen.getByText(/does not attribute authorship/)).toBeInTheDocument();
+    // What "changed" means is one click away, not printed under every file.
+    expect(screen.queryByText(/not who changed it/)).toBeNull();
+    await userEvent.click(within(tree).getByRole("button", { name: "About these changes" }));
+    expect(within(tree).getByRole("note")).toHaveTextContent("ScribeRun records what changed, not who changed it.");
     expect(within(tree).getByRole("button", { name: /tests\// })).toHaveAttribute("aria-expanded", "true");
     const added = within(tree).getByRole("button", { name: /test_greeter\.py/ });
     expect(within(added).getByText("Added")).toBeInTheDocument();
@@ -1302,8 +1389,8 @@ describe("changes view", () => {
     await openRun(standardRoutes(), "files", "?file=greeter.py");
     const diff = await screen.findByRole("group", { name: "Diff of greeter.py" });
     // A section is named by the line it starts at, with the enclosing function from its header.
-    const first = within(diff).getByRole("button", { name: /^Line 1 def greet\(n\):/ });
-    expect(within(diff).getByRole("button", { name: /^Line 10 / })).toBeInTheDocument();
+    const first = within(diff).getByRole("button", { name: /^From line 1 def greet\(n\):/ });
+    expect(within(diff).getByRole("button", { name: /^From line 10 / })).toBeInTheDocument();
     await userEvent.click(first);
     expect(first).toHaveAttribute("aria-expanded", "false");
     expect(diff.textContent).not.toContain("raise ValueError");
@@ -1324,19 +1411,30 @@ describe("changes view", () => {
     expect(screen.getByRole("button", { name: /test_greeter\.py/ })).toBeInTheDocument();
   });
 
-  it("filters the file list and moves through it with j and k", async () => {
+  it("filters the file list and moves through it with the left and right arrows", async () => {
     await openRun(standardRoutes(), "files");
     const tree = screen.getByRole("navigation", { name: "Changed files" });
     // Display order: old/legacy.py, tests/test_greeter.py, greeter.py. The first has a diff.
     expect(within(tree).getByRole("button", { name: /legacy\.py/ })).toHaveAttribute("aria-current", "true");
-    await userEvent.keyboard("j");
+    await userEvent.keyboard("{ArrowRight}");
     await waitFor(() =>
       expect(within(tree).getByRole("button", { name: /test_greeter\.py/ })).toHaveAttribute("aria-current", "true"),
     );
-    await userEvent.keyboard("k");
+    await userEvent.keyboard("{ArrowLeft}");
     await waitFor(() =>
       expect(within(tree).getByRole("button", { name: /legacy\.py/ })).toHaveAttribute("aria-current", "true"),
     );
+    // j and k no longer move between files.
+    await userEvent.keyboard("j");
+    expect(within(tree).getByRole("button", { name: /legacy\.py/ })).toHaveAttribute("aria-current", "true");
+    // Arrows that scroll a diff section stay with it.
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+    await waitFor(() => expect(within(tree).getByRole("button", { name: /^Modified greeter\.py/ })).toHaveAttribute("aria-current", "true"));
+    const section = await screen.findByRole("group", { name: "Lines of section 1" });
+    section.focus();
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(within(tree).getByRole("button", { name: /^Modified greeter\.py/ })).toHaveAttribute("aria-current", "true");
+    section.blur();
 
     await userEvent.keyboard("/");
     const filter = screen.getByRole("searchbox", { name: "Filter files" });
@@ -1357,6 +1455,19 @@ describe("changes view", () => {
     expect(diff.textContent).toContain("<img src=x onerror=alert(1)>");
     expect(document.querySelector("img")).toBeNull();
     expect(document.querySelector("script")).toBeNull();
+  });
+
+  it("colours code by its language without changing the text", async () => {
+    const code = "--- a/greeter.py\n+++ b/greeter.py\n@@ -1 +1 @@\n-def greet(name):  # old\n+def greet(name: str) -> str:\n";
+    await openRun(standardRoutes(detailOf(), { [diffUrl("greeter.py")]: diffOf("greeter.py", code) }), "files", "?file=greeter.py");
+    const diff = await screen.findByRole("group", { name: "Diff of greeter.py" });
+    const kinds = (kind: string) => [...diff.querySelectorAll(`.tok--${kind}`)].map((el) => el.textContent);
+    expect(kinds("kw")).toEqual(["def", "def"]);
+    expect(kinds("fn")).toEqual(["greet", "greet"]);
+    expect(kinds("com")).toEqual(["# old"]);
+    expect(diff.textContent).toContain("def greet(name: str) -> str:");
+    // Removed and added lines keep their colours underneath.
+    expect(diff.querySelector(".tok--kw")!.closest("td")).toHaveClass("cell--del");
   });
 
   it("explains files whose content is not captured, without fetching a diff", async () => {

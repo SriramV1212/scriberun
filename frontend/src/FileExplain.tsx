@@ -1,23 +1,17 @@
 /**
  * The agent's explanation of one file, above its diff, as full-width sections in a fixed order:
- * Responsibility, What changed, Why, Logic changes and Related files. Each logic change opens and
+ * Responsibility, What changed, Why, Logic changes, Related files and links to the behavioral
+ * changes on the overview that this file is part of. Each logic change opens and
  * closes with its chevron, shows how the code behaved before and after side by side, and has one
  * navigation action, "Show in diff", which highlights the lines it describes. The number before
  * its title is repeated in the diff's gutter. Everything here comes from the agent's report and is
  * labelled so for assistive technology; the diff below is what ScribeRun observed.
  */
 import { useState, type ReactNode } from "react";
-import { BehaviorComparison } from "./Comparison";
 import type { Location } from "./diff";
-import { changesForPath, fileLinks, type Explained, type ReportIndex, type ReviewPriority } from "./report";
-import { Disclosure } from "./ui";
-import type { ChangedFile, ChangeType, ContextFile, RunDetail } from "./types";
-
-/** A review priority with its number on the overview. */
-export interface NumberedItem {
-  n: number;
-  item: ReviewPriority;
-}
+import { fileLinks, type Behavior, type Explained, type ReportIndex } from "./report";
+import { runHref, useLinkHandler } from "./route";
+import type { ChangedFile, ChangeType, ContextFile } from "./types";
 
 /** How many related files show before the rest are folded away. */
 const RELATED_SHOWN = 5;
@@ -75,10 +69,13 @@ function Prose({ text, list = false }: { text: string; list?: boolean }) {
   );
 }
 
-/** One full-width section of the explanation, under its heading (with a control at its right). */
-function Part({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+/**
+ * One part of the explanation under its heading (with a control at its right). A `row` part puts
+ * its heading in the label column beside its content on wide screens; the others span the width.
+ */
+function Part({ title, action, row = false, children }: { title: string; action?: ReactNode; row?: boolean; children: ReactNode }) {
   return (
-    <section className="explain__part" aria-label={title}>
+    <section className={`explain__part${row ? " explain__part--row" : ""}`} aria-label={title}>
       {action ? (
         <div className="explain__titlebar">
           <h3 className="explain__title">{title}</h3>
@@ -116,11 +113,15 @@ function ShowInDiff({
     return (
       <button
         type="button"
-        className="text-button text-button--accent logic__show"
+        className="logic__show"
         onClick={onShow}
         aria-label={`Show in diff: ${title}${line !== null ? `, line ${line}` : ""}`}
       >
+        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" focusable="false">
+          <path d="M8 3v9M4 8.5 8 12.5l4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
         Show in diff
+        {line !== null && <span className="logic__line">line {line}</span>}
       </button>
     );
   }
@@ -318,7 +319,7 @@ export function RelatedFiles({
   if (links.length === 0) return null;
   const shown = all ? links : links.slice(0, RELATED_SHOWN);
   return (
-    <Part title="Related files">
+    <Part title="Related files" row>
       <ul className="related" aria-label="Related files">
         {shown.map((link) => (
           <RelatedRow
@@ -350,12 +351,36 @@ const WHY_TITLE: Record<ChangeType, string> = {
   deleted: "Why it was removed",
 };
 
+/** The behavioral changes on the overview that this file takes part in, as links. */
+function PartOf({ runId, behaviors }: { runId: string; behaviors: Behavior[] }) {
+  const onLink = useLinkHandler();
+  if (behaviors.length === 0) return null;
+  return (
+    <Part title={behaviors.length === 1 ? "Part of a behavioral change" : "Part of these behavioral changes"} row>
+      <ul className="part-of">
+        {behaviors.map((behavior) => (
+          <li key={behavior.id}>
+            <a className="part-of__link" href={runHref(runId, "overview", { behavior: behavior.id })} onClick={onLink}>
+              {behavior.title}
+              <span className="part-of__where"> · before and after on the Overview</span>
+              <span aria-hidden="true"> →</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </Part>
+  );
+}
+
 export function FileExplain({
+  id,
+  runId,
   path,
   file,
   index,
   observed,
   changes,
+  behaviors,
   locations,
   lines,
   active,
@@ -365,11 +390,15 @@ export function FileExplain({
   onShow,
   onOpen,
 }: {
+  id: string;
+  runId: string;
   path: string;
   file: ChangedFile | null;
   index: ReportIndex;
   observed: Map<string, ChangedFile> | null;
   changes: Explained[];
+  /** Behavioral changes (from the overview) that include this file. */
+  behaviors: Behavior[];
   locations: (Location | null | undefined)[];
   lines: (number | null)[];
   active: number | null;
@@ -387,21 +416,24 @@ export function FileExplain({
   const fromComponents = changes.length > 0 && changes[0].from === "component";
 
   return (
-    <section className="explain" aria-label="Agent's explanation of this file">
+    <section className="explain" id={id} aria-label="Agent's explanation of this file">
+      {/* Short prose, stacked in rows: kept tight together so a one-line answer does not cost a screen. */}
       {note && (
-        <Part title={changeType === "deleted" ? "Was responsible for" : "Responsibility"}>
-          <Prose text={note.role} />
-        </Part>
-      )}
-      {note?.change && (
-        <Part title="What changed">
-          <Prose text={note.change} list />
-        </Part>
-      )}
-      {note?.why && (
-        <Part title={WHY_TITLE[changeType ?? "modified"]}>
-          <Prose text={note.why} />
-        </Part>
+        <div className="explain__rows">
+          <Part title={changeType === "deleted" ? "Was responsible for" : "Responsibility"} row>
+            <Prose text={note.role} />
+          </Part>
+          {note.change && (
+            <Part title="What changed" row>
+              <Prose text={note.change} list />
+            </Part>
+          )}
+          {note.why && (
+            <Part title={WHY_TITLE[changeType ?? "modified"]} row>
+              <Prose text={note.why} />
+            </Part>
+          )}
+        </div>
       )}
       {changes.length > 0 && (
         <Part
@@ -428,7 +460,12 @@ export function FileExplain({
           />
         </Part>
       )}
-      <RelatedFiles path={path} index={index} observed={observed} onOpen={onOpen} />
+      {(fileLinks(path, index).length > 0 || behaviors.length > 0) && (
+        <div className="explain__rows">
+          <RelatedFiles path={path} index={index} observed={observed} onOpen={onOpen} />
+          <PartOf runId={runId} behaviors={behaviors} />
+        </div>
+      )}
     </section>
   );
 }
@@ -457,62 +494,28 @@ export function ContextExplain({
   const users = index.linkedFrom.get(context.path) ?? [];
   return (
     <section className="explain" aria-label="Agent's explanation of this file">
-      <Part title="Responsibility">
-        <Prose text={context.role} />
-      </Part>
-      <Part title="Why it matters here">
-        <Prose text={context.relevance} />
-      </Part>
-      {users.length > 0 && (
-        <Part title="Related files">
-          <ul className="related" aria-label="Related files">
-            {users.map((user) => (
-              <RelatedRow key={user.path} path={user.path} direction="in" how={user.how} status={null} onOpen={onOpen} />
-            ))}
-          </ul>
+      <div className="explain__rows">
+        <Part title="Responsibility" row>
+          <Prose text={context.role} />
         </Part>
-      )}
+        <Part title="Why it matters here" row>
+          <Prose text={context.relevance} />
+        </Part>
+        {users.length > 0 && (
+          <Part title="Related files" row>
+            <ul className="related" aria-label="Related files">
+              {users.map((user) => (
+                <RelatedRow key={user.path} path={user.path} direction="in" how={user.how} status={null} onOpen={onOpen} />
+              ))}
+            </ul>
+          </Part>
+        )}
+      </div>
       <p className="explain__hint explain__note">
         {observed ? "ScribeRun saw no change to this file, so there is no diff. " : ""}
         This describes the file as Claude read it during the task. ScribeRun keeps no copy, and it may have changed
         since.
       </p>
-    </section>
-  );
-}
-
-/**
- * Before/after comparisons that span files and include this one, closed unless asked for. They
- * need the full width (a diagram has one column per component).
- */
-export function Comparisons({
-  run,
-  path,
-  index,
-  openChange,
-}: {
-  run: RunDetail;
-  path: string;
-  index: ReportIndex;
-  openChange: string | null;
-}) {
-  const comparisons = changesForPath(index, path);
-  if (comparisons.length === 0) return null;
-  return (
-    <section className="compare" aria-label="Behavior across files">
-      {comparisons.map((change) => (
-        <Disclosure
-          key={change.id}
-          summary={
-            <>
-              <span className="compare__kind">Before and after, across files:</span> {change.title}
-            </>
-          }
-          defaultOpen={change.id === openChange}
-        >
-          <BehaviorComparison run={run} change={change} index={index} />
-        </Disclosure>
-      ))}
     </section>
   );
 }

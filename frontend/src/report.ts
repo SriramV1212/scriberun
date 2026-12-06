@@ -5,6 +5,7 @@
  * two by path and id so the views can link to each other. Nothing here judges whether a claim is
  * true.
  */
+import { commandOf, testOutcomeOf, type TestOutcome } from "./tests";
 import type {
   ActivityEvent,
   BehaviorChange,
@@ -13,9 +14,7 @@ import type {
   DirectoryNote,
   FileNote,
   Impact,
-  Interaction,
   LogicChange,
-  Operation,
   ReportNode,
   ReviewFocus,
   ReviewItem,
@@ -123,43 +122,12 @@ export function indexReport(report: RunReport | null): ReportIndex {
 }
 
 // -------------------------------------------------------------------------------------------------
-// Interactions
+// Components and behavior changes
 // -------------------------------------------------------------------------------------------------
-
-/** Components that take part in a change's interactions, in order of first appearance. */
-export function participants(interactions: Interaction[], index: ReportIndex): ReportNode[] {
-  const seen = new Map<string, ReportNode>();
-  for (const step of interactions) {
-    for (const id of [step.source, step.target]) {
-      const node = index.nodeById.get(id);
-      if (node && !seen.has(id)) seen.set(id, node);
-    }
-  }
-  return [...seen.values()];
-}
-
-export type PhaseFilter = "all" | "before" | "after";
-
-/** Interactions as they were before, as they are after, or all of them (to see what differs). */
-export function interactionsIn(interactions: Interaction[], filter: PhaseFilter): Interaction[] {
-  if (filter === "all") return interactions;
-  return interactions.filter((step) => step.phase === "both" || step.phase === filter);
-}
 
 /** Paths a node points at, without duplicates, in report order. */
 export function pathsOfNode(node: ReportNode): string[] {
   return [...new Set(node.source_refs.map((ref) => ref.path))];
-}
-
-/** Behavior changes that list `path`, or are implemented by components that live in it. */
-export function changesForPath(index: ReportIndex, path: string): BehaviorChange[] {
-  const out: BehaviorChange[] = [...(index.changesByPath.get(path) ?? [])];
-  for (const node of index.nodesByPath.get(path) ?? []) {
-    for (const change of index.changesByNode.get(node.id) ?? []) {
-      if (!out.includes(change)) out.push(change);
-    }
-  }
-  return out;
 }
 
 /** Components a behavior change names, either as implementers or in its interactions. */
@@ -191,62 +159,94 @@ export function impactsOf(report: RunReport | null): Impact[] {
     .map(({ impact }) => impact);
 }
 
+// -------------------------------------------------------------------------------------------------
+// Overview dashboard
+// -------------------------------------------------------------------------------------------------
+
+/** A change to how the application behaves, from either report format, for the overview. */
+export interface Behavior {
+  id: string;
+  title: string;
+  status: "added" | "changed" | "removed" | null;
+  summary: string;
+  why: string | null;
+  trigger: string | null;
+  before: string[];
+  after: string[];
+  uncertainties: string[];
+  /** Files that implement it, in report order. */
+  paths: string[];
+}
+
 /**
- * Where an operation is explained in Files: its before and after comparison, opened on one of its
- * files, when it has one with files; otherwise its first file. Null when it names no file (an
- * operation without files is shown on the overview itself, under Before and after).
+ * Behavioral changes: operations (report schema 3) and the older `behavior_changes`, with the
+ * files each names directly or through its components. Detailed ones (with steps) come first,
+ * then the ones the agent only named, keeping its order within each.
  */
-export function operationTarget(op: Operation, index: ReportIndex): { change: string } | { file: string } | null {
-  const change = index.changesById.get(op.id);
-  if (change && pathsForChange(index, change).length > 0) return { change: op.id };
-  const fromNodes = op.node_ids.flatMap((id) => {
+export function behaviorsOf(report: RunReport | null, index: ReportIndex): Behavior[] {
+  if (!report) return [];
+  const nodePaths = (ids: string[]) => ids.flatMap((id) => {
     const node = index.nodeById.get(id);
     return node ? pathsOfNode(node) : [];
   });
-  const path = op.paths[0] ?? fromNodes[0];
-  return path ? { file: path } : null;
+  const unique = (paths: string[]) => [...new Set(paths)];
+  const seen = new Set<string>();
+  const out: Behavior[] = [];
+  for (const op of report.operations ?? []) {
+    seen.add(op.id);
+    out.push({
+      id: op.id,
+      title: op.title,
+      status: op.status ?? null,
+      summary: op.summary,
+      why: op.why,
+      trigger: op.trigger,
+      before: op.before,
+      after: op.after,
+      uncertainties: op.uncertainties,
+      paths: unique([...op.paths, ...nodePaths(op.node_ids), ...op.flow.flatMap((step) => nodePaths([step.source, step.target]))]),
+    });
+  }
+  for (const change of report.behavior_changes) {
+    if (seen.has(change.id)) continue;
+    out.push({
+      id: change.id,
+      title: change.title,
+      status: null,
+      summary: change.description,
+      why: null,
+      trigger: null,
+      before: change.before_steps,
+      after: change.after_steps,
+      uncertainties: change.uncertainties,
+      // Its own files, then those of every component it names, in node_ids or its interactions.
+      paths: pathsForChange(index, change),
+    });
+  }
+  const detailed = (b: Behavior) => b.before.length + b.after.length > 0;
+  return [...out.filter(detailed), ...out.filter((b) => !detailed(b))];
 }
 
-// -------------------------------------------------------------------------------------------------
-// Review priorities
-// -------------------------------------------------------------------------------------------------
-
-export interface ReviewPriority {
-  title: string;
-  why: string | null;
-  check: string | null;
-  path: string;
-  symbol: string | null;
-  high: boolean;
-  /** The observed change to this path, when ScribeRun saw one. */
-  file: ChangedFile | null;
+/** A summary as separate points: one per sentence. A single sentence stays a paragraph. */
+export function summaryPoints(text: string): string[] {
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+  return trimmed
+    .split(/(?<=[.!?])\s+(?=[A-Z0-9"'`(])/)
+    .map((point) => point.trim())
+    .filter(Boolean);
 }
+
+/** Steps that are routine for any change, not something this run needs from the developer. */
+const ROUTINE_STEP = /^(please\s+)?(commit|push|merge|review|re-?review|continue|proceed|open (a )?(pr|pull request)|create (a )?(pr|pull request)|start (the next )?(stage|phase))\b/i;
 
 /**
- * What deserves a closer review, as the agent judged it. Newer reports give descriptive items;
- * older ones only point at files (`start_here`), whose reason becomes the title and whose "low"
- * level is dropped. There is no fallback by size: lines changed say nothing about consequences.
+ * What the developer must do for the change to work or be trusted (a migration, a setting, a
+ * manual check). Routine steps such as committing or reviewing are left out; newer reports are
+ * asked not to send them at all.
  */
-export function reviewPriorities(report: RunReport | null, files: ChangedFile[]): ReviewPriority[] {
-  if (!report) return [];
-  const byPath = new Map(files.map((file) => [file.path, file]));
-  const items = report.review_guide.items;
-  const list: Omit<ReviewPriority, "file">[] =
-    items.length > 0
-      ? items.map((item) => ({ ...item }))
-      : report.review_guide.start_here.map((focus) => ({
-          title: focus.why,
-          why: null,
-          check: null,
-          path: focus.path,
-          symbol: focus.symbol,
-          high: focus.priority === "high",
-        }));
-  // High first; otherwise keep the agent's order.
-  return list
-    .map((item, order) => ({ item, order }))
-    .sort((a, b) => Number(b.item.high) - Number(a.item.high) || a.order - b.order)
-    .map(({ item }) => ({ ...item, file: byPath.get(item.path) ?? null }));
+export function requiredActions(report: RunReport | null): string[] {
+  return (report?.review_guide.next_actions ?? []).filter((action) => !ROUTINE_STEP.test(action.trim()));
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -319,11 +319,6 @@ export function fileLinks(path: string, index: ReportIndex): FileLink[] {
   return out;
 }
 
-/** Whether a file was explained as cosmetic, so the view can keep it to a line. */
-export function isCosmetic(note: FileNote | null): boolean {
-  return note?.significance === "cosmetic";
-}
-
 // -------------------------------------------------------------------------------------------------
 // File explorer entries
 // -------------------------------------------------------------------------------------------------
@@ -373,13 +368,8 @@ export function reportedPaths(report: RunReport | null): string[] {
   return [...paths];
 }
 
-/** Behavior changes that point at no file, so Files cannot show them next to one. */
-export function unattachedChanges(report: RunReport | null, index: ReportIndex): BehaviorChange[] {
-  if (!report) return [];
-  return comparisonsOf(report).filter((change) => pathsForChange(index, change).length === 0);
-}
-
-export const UNGROUPED = "Other files";
+/** Where files the agent gave no functional group are listed. */
+export const UNGROUPED = "Not grouped";
 
 export interface FileGroup {
   name: string;
@@ -405,66 +395,57 @@ export function hasGroups(entries: FileEntry[]): boolean {
 }
 
 // -------------------------------------------------------------------------------------------------
-// Before / after steps
-// -------------------------------------------------------------------------------------------------
-
-export interface StepMark {
-  text: string;
-  /** Index of the identical step on the other side, or null when this step has no twin. */
-  pair: number | null;
-}
-
-const normalize = (step: string) => step.toLowerCase().replace(/\s+/g, " ").replace(/[.;]+$/, "").trim();
-
-/**
- * Match steps that are the same before and after (longest common subsequence on the wording), so
- * the view can quieten what stayed the same and draw attention to what differs. This compares the
- * agent's own wording only; it is not a trace of execution.
- */
-export function alignSteps(before: string[], after: string[]): { before: StepMark[]; after: StepMark[] } {
-  const a = before.map(normalize);
-  const b = after.map(normalize);
-  const lcs: number[][] = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
-  for (let i = a.length - 1; i >= 0; i--) {
-    for (let j = b.length - 1; j >= 0; j--) {
-      lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
-    }
-  }
-  const beforeMarks: StepMark[] = before.map((text) => ({ text, pair: null }));
-  const afterMarks: StepMark[] = after.map((text) => ({ text, pair: null }));
-  let i = 0;
-  let j = 0;
-  while (i < a.length && j < b.length) {
-    if (a[i] === b[j]) {
-      beforeMarks[i].pair = j;
-      afterMarks[j].pair = i;
-      i++;
-      j++;
-    } else if (lcs[i + 1][j] >= lcs[i][j + 1]) {
-      i++;
-    } else {
-      j++;
-    }
-  }
-  return { before: beforeMarks, after: afterMarks };
-}
-
-// -------------------------------------------------------------------------------------------------
 // Observed checks
 // -------------------------------------------------------------------------------------------------
 
-export interface ObservedChecks {
-  /** Commands ScribeRun recognised as test runs, oldest first. */
-  tests: ActivityEvent[];
-  /** Other tool calls that failed or were interrupted. */
-  errors: ActivityEvent[];
-  failedTests: number;
+/** A recorded test run and what its exit code shows (see tests.ts). */
+export interface TestRun {
+  event: ActivityEvent;
+  outcome: TestOutcome;
 }
 
+export interface ObservedChecks {
+  /** Every command that ran tests, oldest first. */
+  tests: TestRun[];
+  /** The last run of each distinct test command, in order of first appearance. */
+  latest: TestRun[];
+  /** Of `latest`: clearly failed, clearly passed, and the rest (unclear or interrupted). */
+  failedTests: number;
+  passedTests: number;
+  unclearTests: number;
+  /** Other tool calls that failed or were interrupted. */
+  errors: ActivityEvent[];
+}
+
+/**
+ * The test runs among the recorded tool calls. A command run several times counts once, by its
+ * last run, so a failure the agent then fixed is not reported as a failure.
+ */
 export function observedChecks(events: ActivityEvent[]): ObservedChecks {
-  const tests = events.filter((event) => event.detail.test_run);
-  const errors = events.filter((event) => !event.detail.test_run && event.status !== "ok");
-  return { tests, errors, failedTests: tests.filter((event) => event.status !== "ok").length };
+  const tests: TestRun[] = [];
+  const errors: ActivityEvent[] = [];
+  for (const event of events) {
+    const outcome = testOutcomeOf(event);
+    if (outcome) tests.push({ event, outcome });
+    else if (event.status !== "ok") errors.push(event);
+  }
+  const last = new Map<string, TestRun>();
+  for (const run of tests) {
+    const command = commandOf(run.event);
+    last.set(command, run);
+  }
+  // Keep the order in which the commands first ran.
+  const firstSeen = [...new Set(tests.map((run) => commandOf(run.event)))];
+  const latest = firstSeen.map((command) => last.get(command)!);
+  const count = (outcome: TestOutcome) => latest.filter((run) => run.outcome === outcome).length;
+  return {
+    tests,
+    latest,
+    failedTests: count("failed"),
+    passedTests: count("passed"),
+    unclearTests: count("unclear") + count("interrupted"),
+    errors,
+  };
 }
 
 /**

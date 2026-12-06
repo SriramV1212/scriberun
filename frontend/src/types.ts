@@ -19,6 +19,8 @@ export interface RunSummary {
   state: RunState;
   report_status: "received" | "missing";
   task_status: string | null;
+  /** The report's short title; older reports have none. */
+  title?: string | null;
   summary: string | null;
   created_at: string;
   updated_at: string;
@@ -226,6 +228,8 @@ export interface RunReport {
   schema_version: number;
   run_id: string;
   task_status: string;
+  /** Added to schema 3 later; older reports are titled from their summary. */
+  title?: string | null;
   summary: string;
   behavior_changes: BehaviorChange[];
   nodes: ReportNode[];

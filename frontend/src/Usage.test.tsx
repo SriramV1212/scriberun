@@ -62,7 +62,8 @@ async function openRun(detail: RunDetail | (() => RunDetail)) {
   render(<App />);
   await screen.findByRole("heading", { level: 1 });
   await waitFor(() => expect(screen.queryAllByText("Loading…")).toHaveLength(0));
-  // Token usage is secondary detail: it sits in a closed section on the overview.
+  // Token usage is secondary detail: it sits in a closed section of the Details panel.
+  await userEvent.click(screen.getByRole("button", { name: "Details" }));
   const toggle = screen.queryByRole("button", { name: "Token usage (development only)" });
   if (toggle) await userEvent.click(toggle);
 }

@@ -1,301 +1,405 @@
 /**
- * Overview: what was done, which operations it affects and which parts of the system it touches
- * (each linked to where Files explains it), then, compactly, what to review first, what is left
- * to do, how testing went and what to be careful about. Everything secondary (decisions, the
- * prompt, the activity log, run details, token usage and the raw report) sits in a quiet list at
- * the end.
+ * Overview: an engineering dashboard for one run. It answers, in order: what was implemented (the
+ * summary as points), what needs the developer (required actions, concerns), how the application
+ * behaves differently (behavioral changes, before and after) and which parts of the system that
+ * touches (system impact). Every change and impact links to the files that implement it. Tests sit
+ * in the header as one compact status; the prompt, activity, test commands, run details and the
+ * raw report are in the Details panel. Sections with nothing to say are not shown.
  *
  * Most of this page is the agent's report; lines ScribeRun recorded itself are marked Observed.
  */
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ActivityList } from "./Activity";
-import { ActivityLog, ConcernsAndLimitations, Tests } from "./Checks";
-import { BehaviorComparison } from "./Comparison";
+import { Concerns, followUpsOf, hasConcerns, type FollowUp } from "./Checks";
 import { RichText } from "./FileExplain";
-import { formatAbsolute, formatDuration, IMPACT_LABELS, stateLabel, summaryAfterTitle } from "./format";
+import { IMPACT_LABELS, runTitleOf } from "./format";
 import {
+  behaviorsOf,
   explanationCoverage,
   impactsOf,
-  observedChecks,
-  operationTarget,
   pathsOfNode,
-  reviewPriorities,
-  unattachedChanges,
+  requiredActions,
+  summaryPoints,
+  type Behavior,
+  type ObservedChecks,
   type ReportIndex,
-  type ReviewPriority,
 } from "./report";
 import { runHref, useLinkHandler } from "./route";
-import { UsageSection } from "./Usage";
-import { Block, Disclosure, Notice, ObservedMark, PathText } from "./ui";
-import type { ChangedFile, Decision, EventList, Impact, Operation, RunDetail } from "./types";
+import { InfoTip, LineCounts, Notice, ObservedMark, PathText } from "./ui";
+import type { ChangedFile, EventList, Impact, RunDetail } from "./types";
 
 const LATEST_EVENTS = 6;
-const PRIORITIES_SHOWN = 3;
-const PROMPT_CLAMP = 320;
 
 // -------------------------------------------------------------------------------------------------
-// Affected operations and system impact
+// Links to files
 // -------------------------------------------------------------------------------------------------
 
-/** A link to where Files explains an operation, or null when it names no file. */
-function operationHref(runId: string, op: Operation, index: ReportIndex): string | null {
-  const target = operationTarget(op, index);
-  return target ? runHref(runId, "files", target) : null;
+/**
+ * Files as short links into Files, named by file name with the full path on hover. A file this run
+ * did not change (for example one changed before an interruption) is marked as such.
+ */
+function FileLinks({ runId, paths, label, changed }: { runId: string; paths: string[]; label: string; changed: Set<string> | null }) {
+  const onClick = useLinkHandler();
+  if (paths.length === 0) return null;
+  return (
+    <ul className="file-links" aria-label={label}>
+      {paths.map((path) => {
+        const elsewhere = changed !== null && !changed.has(path);
+        return (
+          <li key={path}>
+            <a
+              className={`file-link${elsewhere ? " file-link--elsewhere" : ""}`}
+              href={runHref(runId, "files", { file: path })}
+              onClick={onClick}
+              title={elsewhere ? `${path} (not changed in this run)` : path}
+            >
+              {path.split("/").pop()}
+              {elsewhere && <span className="sr-only">, not changed in this run</span>}
+            </a>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
-const STATUS_TAGS = { added: "New operation", removed: "Removed operation" } as const;
+// -------------------------------------------------------------------------------------------------
+// Summary and required actions
+// -------------------------------------------------------------------------------------------------
 
-function AffectedOperations({ run, index }: { run: RunDetail; index: ReportIndex }) {
-  const onClick = useLinkHandler();
-  const operations = run.report?.operations ?? [];
-  if (operations.length === 0) return null;
+function Summary({ run, files }: { run: RunDetail; files: ChangedFile[] | null }) {
+  const report = run.report!;
+  // What the title already says is not repeated here.
+  const points = summaryPoints(runTitleOf({ title: report.title, summary: report.summary }).rest);
+  const coverage = run.state === "unobserved" ? null : explanationCoverage(report, files);
+  const uncovered = coverage && coverage.explained < coverage.total;
+  // A one-sentence summary is already the title: nothing more to say here.
+  if (points.length === 0 && !uncovered) return null;
   return (
-    <Block title="Affected operations" className="block--wide">
-      <ul className="operations">
-        {operations.map((op) => {
-          const href = operationHref(run.run_id, op, index);
-          const tag = op.status === "added" || op.status === "removed" ? STATUS_TAGS[op.status] : null;
-          return (
-            <li key={op.id} className="operation">
-              <p className="operation__head">
-                {href ? (
-                  <a className="operation__title" href={href} onClick={onClick}>
-                    {op.title}
-                  </a>
-                ) : (
-                  <span className="operation__title">{op.title}</span>
-                )}
-                {tag && <span className={`operation__tag operation__tag--${op.status}`}>{tag}</span>}
-              </p>
-              <p className="operation__summary">
-                <RichText text={op.summary} />
-              </p>
+    <section className="summary" aria-labelledby="summary-title">
+      <h2 className="section-title">
+        <span id="summary-title">Summary</span>
+        <InfoTip label="Where this comes from">
+          The summary, changes and impacts are the agent's own report, written at the end of the run. Anything marked{" "}
+          <ObservedMark /> was recorded independently by ScribeRun's hooks.
+        </InfoTip>
+      </h2>
+      {points.length > 1 ? (
+        <ul className="summary__points">
+          {points.map((point, i) => (
+            <li key={i}>
+              <RichText text={point} />
             </li>
-          );
-        })}
-      </ul>
-    </Block>
+          ))}
+        </ul>
+      ) : points.length === 1 ? (
+        <p className="summary__text">
+          <RichText text={points[0]} />
+        </p>
+      ) : null}
+      {uncovered && (
+        <p className="summary__coverage">
+          {coverage.total - coverage.explained} of {coverage.total} changed files have no explanation; their diffs are in
+          Files.
+        </p>
+      )}
+    </section>
   );
 }
 
-/** Where an impact points: its operations, its components' files, its files, all in Files. */
-function ImpactLinks({ run, impact, index }: { run: RunDetail; impact: Impact; index: ReportIndex }) {
-  const onClick = useLinkHandler();
-  const links: { key: string; href: string; label: ReactNode }[] = [];
-  for (const id of impact.operation_ids) {
-    const op = run.report?.operations.find((candidate) => candidate.id === id);
-    const href = op ? operationHref(run.run_id, op, index) : null;
-    if (op && href) links.push({ key: `op:${id}`, href, label: op.title });
-  }
-  for (const id of impact.node_ids) {
-    const node = index.nodeById.get(id);
-    const path = node ? pathsOfNode(node)[0] : undefined;
-    if (node && path) links.push({ key: `node:${id}`, href: runHref(run.run_id, "files", { file: path }), label: <code>{node.name}</code> });
-  }
-  for (const path of impact.paths) {
-    links.push({ key: `path:${path}`, href: runHref(run.run_id, "files", { file: path }), label: <PathText path={path} /> });
-  }
-  if (links.length === 0) return null;
+/** Failures and unfinished work first (observed ones marked), then the steps the report asks for. */
+function ActionRequired({ followUps, actions }: { followUps: FollowUp[]; actions: string[] }) {
+  if (followUps.length + actions.length === 0) return null;
   return (
-    <p className="impact__links">
-      {links.map((link) => (
-        <a key={link.key} href={link.href} onClick={onClick}>
-          {link.label}
-        </a>
-      ))}
-    </p>
-  );
-}
-
-function SystemImpact({ run, index }: { run: RunDetail; index: ReportIndex }) {
-  const impacts = impactsOf(run.report);
-  if (impacts.length === 0) return null;
-  return (
-    <Block title="System impact" className="block--wide">
-      <ul className="impacts">
-        {impacts.map((impact, i) => (
-          <li key={i} className={`impact${impact.high ? " impact--high" : ""}`}>
-            <span className="impact__category">{IMPACT_LABELS[impact.category]}</span>
-            <div className="impact__body">
-              <p className="impact__summary">
-                <RichText text={impact.summary} />
-                {impact.high && <span className="impact__high">High</span>}
-              </p>
-              <ImpactLinks run={run} impact={impact} index={index} />
-            </div>
+    <section className="panel panel--action" aria-labelledby="actions-title">
+      <h2 id="actions-title" className="panel__title">
+        Action required
+      </h2>
+      <ul className="actions">
+        {followUps.map((item, i) => (
+          <li key={`f${i}`}>
+            {item.source === "observed" && <ObservedMark />} {item.text}
+          </li>
+        ))}
+        {actions.map((action, i) => (
+          <li key={`a${i}`}>
+            <RichText text={action} />
           </li>
         ))}
       </ul>
-    </Block>
+    </section>
+  );
+}
+
+/** The impacts the agent marked high risk, named at the top and linked to their cards below. */
+function HighRisk({ run }: { run: RunDetail }) {
+  const high = impactsOf(run.report).filter((impact) => impact.high);
+  if (high.length === 0) return null;
+  const jump = (event: React.MouseEvent<HTMLAnchorElement>, category: string) => {
+    event.preventDefault();
+    document.getElementById(`impact-${category}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+  return (
+    <section className="panel panel--risk" aria-labelledby="risk-title">
+      <h2 id="risk-title" className="panel__title">
+        High risk
+      </h2>
+      <ul className="risks">
+        {high.map((impact, i) => (
+          <li key={i}>
+            <a href={`#impact-${impact.category}`} onClick={(event) => jump(event, impact.category)}>
+              {IMPACT_LABELS[impact.category]}
+            </a>
+            {": "}
+            <RichText text={impact.summary} />
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
 // -------------------------------------------------------------------------------------------------
-// Review first
+// Behavioral changes
 // -------------------------------------------------------------------------------------------------
 
-function PriorityItem({ runId, item, filesLoaded }: { runId: string; item: ReviewPriority; filesLoaded: boolean }) {
-  const onClick = useLinkHandler();
+const STATUS_TAGS = { added: "New", removed: "Removed" } as const;
+
+function Steps({ label, steps, tone }: { label: string; steps: string[]; tone: "before" | "after" }) {
   return (
-    <li className="priority">
-      <div className="priority__head">
-        <h3 className="priority__title">{item.title}</h3>
-        {item.high && <span className="priority__high">High</span>}
+    <div className={`bhv__side bhv__side--${tone}`}>
+      <h4 className="bhv__label">{label}</h4>
+      <ol className="bhv__steps">
+        {steps.map((step, i) => (
+          <li key={i}>
+            <RichText text={step} />
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+/**
+ * One behavior change. A changed behavior shows before and now side by side; a new one shows only
+ * how it works, a removed one only how it worked. Unreported earlier behavior is said, not guessed.
+ */
+function BehaviorItem({
+  runId,
+  behavior,
+  changed,
+  target,
+}: {
+  runId: string;
+  behavior: Behavior;
+  changed: Set<string> | null;
+  /** Opened from a link in Files: brought into view and marked. */
+  target: boolean;
+}) {
+  const { before, after, status } = behavior;
+  const tag = status === "added" || status === "removed" ? STATUS_TAGS[status] : null;
+  const compared = status !== "added" && status !== "removed" && before.length > 0 && after.length > 0;
+  let sides = null;
+  if (status === "added") {
+    if (after.length > 0) sides = <Steps label="How it works" steps={after} tone="after" />;
+  } else if (status === "removed") {
+    if (before.length > 0) sides = <Steps label="How it worked" steps={before} tone="before" />;
+  } else if (compared) {
+    sides = (
+      <>
+        <Steps label="Before" steps={before} tone="before" />
+        <Steps label="After" steps={after} tone="after" />
+      </>
+    );
+  } else if (after.length > 0) {
+    sides = <Steps label="After" steps={after} tone="after" />;
+  } else if (before.length > 0) {
+    sides = <Steps label="Before" steps={before} tone="before" />;
+  }
+  return (
+    <li className={`bhv${target ? " bhv--target" : ""}`} id={`behavior-${behavior.id}`} tabIndex={target ? -1 : undefined}>
+      <div className="bhv__head">
+        <h3 className="bhv__title">{behavior.title}</h3>
+        {tag && <span className={`bhv__tag bhv__tag--${status}`}>{tag}</span>}
+        {behavior.trigger && <code className="bhv__trigger">{behavior.trigger}</code>}
       </div>
-      {item.why && <p className="priority__why">{item.why}</p>}
-      {item.check && (
-        <p className="priority__check">
-          <span className="priority__label">Check:</span> {item.check}
+      <p className="bhv__summary">
+        <RichText text={behavior.summary} />
+      </p>
+      {sides && <div className={`bhv__sides${compared ? "" : " bhv__sides--single"}`}>{sides}</div>}
+      {status !== "added" && before.length === 0 && after.length > 0 && (
+        <p className="bhv__note">The earlier behavior was not reported.</p>
+      )}
+      {behavior.why && (
+        <p className="bhv__why">
+          <span className="bhv__why-label">Why</span> <RichText text={behavior.why} />
         </p>
       )}
-      <a className="priority__where" href={runHref(runId, "files", { file: item.path })} onClick={onClick}>
-        <PathText path={item.path} />
-        {item.symbol && <span className="priority__symbol">{item.symbol}</span>}
-        {filesLoaded && !item.file && <span className="quiet">· no change observed</span>}
-      </a>
+      {behavior.uncertainties.length > 0 && (
+        <div className="bhv__uncertain">
+          <span className="bhv__why-label">Not verified</span>
+          <ul aria-label="Not verified">
+            {behavior.uncertainties.map((item, i) => (
+              <li key={i}>{item}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <FileLinks runId={runId} paths={behavior.paths} label={`Files for ${behavior.title}`} changed={changed} />
     </li>
   );
 }
 
-function ReviewFirst({ run, files }: { run: RunDetail; files: ChangedFile[] | null }) {
-  const items = useMemo(() => reviewPriorities(run.report, files ?? []), [run.report, files]);
-  const [all, setAll] = useState(false);
-  // Nothing reported means nothing to show; every change is still listed under Files.
-  if (items.length === 0) return null;
-  // The first few (high ones first) are what matters at a glance; the rest are one click away.
-  const shown = all ? items : items.slice(0, PRIORITIES_SHOWN);
+function BehavioralChanges({
+  run,
+  behaviors,
+  changed,
+  focus,
+}: {
+  run: RunDetail;
+  behaviors: Behavior[];
+  changed: Set<string> | null;
+  focus: string | null;
+}) {
+  const present = Boolean(focus && behaviors.some((behavior) => behavior.id === focus));
+  useEffect(() => {
+    if (!present || !focus) return;
+    // After the page's own scroll to the top when a view opens.
+    const frame = requestAnimationFrame(() => {
+      const item = document.getElementById(`behavior-${focus}`);
+      item?.scrollIntoView?.({ block: "start" });
+      item?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [present, focus]);
+  if (behaviors.length === 0) return null;
   return (
-    <Block title="Review first">
-      <ol className="priorities">
-        {shown.map((item, i) => (
-          <PriorityItem key={i} runId={run.run_id} item={item} filesLoaded={files !== null} />
+    <section className="dash-section" aria-labelledby="behaviors-title">
+      <h2 className="section-title">
+        <span id="behaviors-title">Behavioral changes</span> <span className="section-title__count">{behaviors.length}</span>
+      </h2>
+      <ul className="bhv-list">
+        {behaviors.map((behavior) => (
+          <BehaviorItem key={behavior.id} runId={run.run_id} behavior={behavior} changed={changed} target={behavior.id === focus} />
         ))}
-      </ol>
-      {items.length > PRIORITIES_SHOWN && (
-        <button type="button" className="text-button doc__more" aria-expanded={all} onClick={() => setAll(!all)}>
-          {all ? "Show fewer" : `Show all ${items.length}`}
-        </button>
-      )}
-    </Block>
+      </ul>
+    </section>
   );
 }
 
 // -------------------------------------------------------------------------------------------------
-// Details
+// Changes, for reports without behavioral changes
 // -------------------------------------------------------------------------------------------------
 
-function DecisionItem({ decision }: { decision: Decision }) {
-  return (
-    <div className="decision">
-      <p className="decision__choice">{decision.choice}</p>
-      <p>{decision.reason}</p>
-      {decision.alternatives_recorded.length > 0 && (
-        <p className="quiet">Alternatives considered: {decision.alternatives_recorded.join("; ")}</p>
-      )}
-    </div>
-  );
-}
+const CHANGES_SHOWN = 8;
 
-function PromptText({ prompt }: { prompt: string }) {
-  const long = prompt.length > PROMPT_CLAMP;
-  const [open, setOpen] = useState(false);
+/**
+ * A small or mechanical run has no behavioral changes to show, so its changed files and the
+ * agent's one line about each stand in for them. Never shown next to behavioral changes.
+ */
+function ChangedFiles({ run, files }: { run: RunDetail; files: ChangedFile[] | null }) {
+  const onClick = useLinkHandler();
+  const [all, setAll] = useState(false);
+  const notes = new Map((run.report?.file_notes ?? []).map((note) => [note.path, note]));
+  const list = files ?? [];
+  if (list.length === 0) return null;
+  const shown = all ? list : list.slice(0, CHANGES_SHOWN);
   return (
-    <>
-      <p className="prompt" tabIndex={0} aria-label="Prompt text">
-        {long && !open ? `${prompt.slice(0, PROMPT_CLAMP).trimEnd()}…` : prompt}
-      </p>
-      {long && (
-        <button type="button" className="link-button" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? "Show less" : "Show full prompt"}
+    <section className="dash-section" aria-labelledby="changes-title">
+      <h2 className="section-title">
+        <span id="changes-title">Changes</span> <span className="section-title__count">{list.length}</span>
+      </h2>
+      <ul className="change-list">
+        {shown.map((file) => {
+          const note = notes.get(file.path);
+          return (
+            <li key={file.path}>
+              <a className="change-row" href={runHref(run.run_id, "files", { file: file.path })} onClick={onClick}>
+                <span className="change-row__path">
+                  <PathText path={file.path} />
+                </span>
+                <span className={`change-row__note${note ? "" : " change-row__note--none"}`}>
+                  {note ? (note.change ?? note.role) : "No explanation"}
+                </span>
+                {file.content === "text" && <LineCounts additions={file.additions} deletions={file.deletions} />}
+              </a>
+            </li>
+          );
+        })}
+      </ul>
+      {list.length > CHANGES_SHOWN && (
+        <button type="button" className="text-button text-button--accent doc__more" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? "Show fewer" : `Show all ${list.length}`}
         </button>
       )}
-    </>
+    </section>
   );
 }
 
-function Meta({ label, children }: { label: string; children: ReactNode }) {
+// -------------------------------------------------------------------------------------------------
+// System impact
+// -------------------------------------------------------------------------------------------------
+
+/** The files an impact names directly, through its components or through its changes. */
+function impactPaths(impact: Impact, index: ReportIndex, behaviors: Behavior[]): string[] {
+  const paths = [
+    ...impact.paths,
+    ...impact.node_ids.flatMap((id) => {
+      const node = index.nodeById.get(id);
+      return node ? pathsOfNode(node) : [];
+    }),
+    ...impact.operation_ids.flatMap((id) => behaviors.find((b) => b.id === id)?.paths ?? []),
+  ];
+  return [...new Set(paths)];
+}
+
+function SystemImpact({
+  run,
+  index,
+  behaviors,
+  changed,
+}: {
+  run: RunDetail;
+  index: ReportIndex;
+  behaviors: Behavior[];
+  changed: Set<string> | null;
+}) {
+  const impacts = impactsOf(run.report);
+  if (impacts.length === 0) return null;
+  const titleOf = (id: string) => behaviors.find((b) => b.id === id)?.title;
   return (
-    <div className="meta__row">
-      <dt>{label}</dt>
-      <dd>{children}</dd>
-    </div>
+    <section className="dash-section" aria-labelledby="impact-title">
+      <h2 id="impact-title" className="section-title">
+        System impact
+      </h2>
+      <ul className="impact-grid">
+        {impacts.map((impact, i) => {
+          const changes = impact.operation_ids.map(titleOf).filter((title): title is string => Boolean(title));
+          const label = IMPACT_LABELS[impact.category];
+          return (
+            <li key={i} id={`impact-${impact.category}`} className={`impact-card${impact.high ? " impact-card--high" : ""}`}>
+              <p className="impact-card__head">
+                <span className="impact-card__category">{label}</span>
+                {impact.high && <span className="impact-card__high">High risk</span>}
+              </p>
+              <p className="impact-card__text">
+                <RichText text={impact.summary} />
+              </p>
+              {changes.length > 0 && <p className="impact-card__changes">Through {changes.join(", ")}</p>}
+              <FileLinks runId={run.run_id} paths={impactPaths(impact, index, behaviors)} label={`Files for ${label}`} changed={changed} />
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
-function RunDetails({ run }: { run: RunDetail }) {
-  return (
-    <dl className="meta" aria-label="Run details">
-      <Meta label="Repository">{run.repository.name}</Meta>
-      <Meta label="Path">
-        <code>{run.repository.path}</code>
-      </Meta>
-      <Meta label="Run ID">
-        <code>{run.run_id}</code>
-      </Meta>
-      <Meta label="Recorded">{formatAbsolute(run.created_at)}</Meta>
-      <Meta label="Updated">{formatAbsolute(run.updated_at)}</Meta>
-      <Meta label="Observation">
-        {run.state === "unobserved" ? "Report only (no activity observed)" : stateLabel(run.state)}
-      </Meta>
-      {run.stopped_at && <Meta label="Duration">{formatDuration(run.created_at, run.stopped_at)}</Meta>}
-      {run.claude_session_id && (
-        <Meta label="Session">
-          <code>{run.claude_session_id}</code>
-        </Meta>
-      )}
-      {run.baseline && (
-        <Meta label="Starting state">
-          {run.baseline.tracked_files} files tracked
-          {run.baseline.status === "complete" ? "" : ` (${run.baseline.status})`}
-        </Meta>
-      )}
-      {run.report && <Meta label="Report schema">v{run.report.schema_version}</Meta>}
-    </dl>
-  );
-}
-
-function Details({ run, events, eventsError }: { run: RunDetail; events: EventList | null; eventsError: string | null }) {
+function hasSummary(run: RunDetail, files: ChangedFile[] | null): boolean {
   const report = run.report;
-  return (
-    <Block title="Details" className="block--details">
-      <div className="quiet-rows">
-        {report && report.decisions.length > 0 && (
-          <Disclosure
-            summary={
-              <>
-                Decisions <span className="row-note">{report.decisions.length}</span>
-              </>
-            }
-          >
-            {report.decisions.map((decision, i) => (
-              <DecisionItem key={i} decision={decision} />
-            ))}
-          </Disclosure>
-        )}
-        {run.prompt && (
-          <Disclosure summary="Prompt">
-            <PromptText prompt={run.prompt} />
-          </Disclosure>
-        )}
-        {run.state !== "unobserved" && <ActivityLog events={events} error={eventsError} live={run.state === "running"} />}
-        <Disclosure summary="Run details">
-          <RunDetails run={run} />
-        </Disclosure>
-        {run.dev_metrics && (
-          <Disclosure summary="Token usage (development only)">
-            <UsageSection run={run} />
-          </Disclosure>
-        )}
-        {report && (
-          <Disclosure summary="Raw report JSON">
-            <pre className="raw" tabIndex={0} aria-label="Raw report JSON">
-              {JSON.stringify(report, null, 2)}
-            </pre>
-          </Disclosure>
-        )}
-      </div>
-    </Block>
-  );
+  if (!report) return false;
+  const coverage = run.state === "unobserved" ? null : explanationCoverage(report, files);
+  return summaryPoints(runTitleOf({ title: report.title, summary: report.summary }).rest).length > 0 || Boolean(coverage && coverage.explained < coverage.total);
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -307,98 +411,79 @@ export function Overview({
   index,
   files,
   events,
-  eventsError,
+  checks,
+  focus = null,
 }: {
   run: RunDetail;
   index: ReportIndex;
   files: ChangedFile[] | null;
   events: EventList | null;
-  eventsError: string | null;
+  checks: ObservedChecks;
+  /** A behavioral change to bring into view (from a link in Files). */
+  focus?: string | null;
 }) {
+  const onLink = useLinkHandler();
   const report = run.report;
   const live = run.state === "running";
-  const list = events?.events ?? [];
-  const checks = useMemo(() => observedChecks(list), [list]);
-  const latest = list.slice(-LATEST_EVENTS);
-  const actions = report?.review_guide.next_actions ?? [];
-  // The first sentence is already the page title.
-  const summary = report ? summaryAfterTitle(report.summary) : "";
-  // Comparisons that name no file cannot be shown in Files, so they are kept here.
-  const loose = useMemo(() => unattachedChanges(report, index), [report, index]);
-  // Observed files against the report's file notes, counted by path.
-  const coverage = run.state === "unobserved" ? null : explanationCoverage(report, files);
+  const latest = (events?.events ?? []).slice(-LATEST_EVENTS);
+  const actions = requiredActions(report);
+  const followUps = followUpsOf(run, checks);
+  const highRisk = impactsOf(report).some((impact) => impact.high);
+  const behaviors = useMemo(() => behaviorsOf(report, index), [report, index]);
+  const attention = actions.length + followUps.length > 0 || highRisk || hasConcerns(run);
+  // Which files this run changed; unknown until the list loads, and meaningless without hooks.
+  const changed = useMemo(
+    () => (files && run.state !== "unobserved" ? new Set(files.map((file) => file.path)) : null),
+    [files, run.state],
+  );
 
   return (
-    <div className="doc">
-      {report ? (
-        <section className="doc__lead" aria-label="Summary">
-          {summary && <p className="doc__summary">{summary}</p>}
-          <p className="doc__source">
-            Written by the agent. Anything marked <ObservedMark /> was recorded by ScribeRun.
-            {coverage && (
-              <>
-                {" "}
-                <span className="doc__coverage">
-                  {coverage.explained} of {coverage.total} {coverage.total === 1 ? "file" : "files"} explained.
-                </span>
-              </>
-            )}
-          </p>
-        </section>
-      ) : (
-        <Notice tone="info">
-          {live
-            ? "The agent has not reported yet. A report, if any, appears here when it calls record_run."
-            : "No structured report was received for this run, so there is no analysis to show. ScribeRun does not fill the gap with guesses."}
-          {run.state === "unobserved"
-            ? " No activity was observed for this run either."
-            : " The observed changes and diffs are under Files."}
-        </Notice>
+    <div className="dashboard">
+      {(!report || attention || hasSummary(run, files)) && (
+        <div className={`dashboard__top${attention ? "" : " dashboard__top--single"}`}>
+          {report ? (
+            <Summary run={run} files={files} />
+          ) : (
+            <Notice tone="info">
+              {live
+                ? "The agent has not reported yet. A report, if any, appears here when it calls record_run."
+                : "No report was received for this run, so there is no analysis to show. ScribeRun does not fill the gap with guesses."}
+              {run.state === "unobserved" ? (
+                " No activity was observed for this run either."
+              ) : (
+                <>
+                  {" "}
+                  The observed changes and diffs are in{" "}
+                  <a href={runHref(run.run_id, "files")} onClick={onLink}>
+                    Files
+                  </a>
+                  .
+                </>
+              )}
+            </Notice>
+          )}
+          {attention && (
+            <div className="dashboard__attention">
+              <ActionRequired followUps={followUps} actions={actions} />
+              <HighRisk run={run} />
+              <Concerns run={run} />
+            </div>
+          )}
+        </div>
       )}
 
       {live && latest.length > 0 && (
-        <Block title="Latest activity">
-          <div className="marked">
-            <ObservedMark />
-            <div className="marked__body">
-              <ActivityList events={latest} label="Latest tool activity" />
-            </div>
-          </div>
-        </Block>
+        <section className="dash-section" aria-labelledby="latest-title">
+          <h2 className="section-title">
+            <span id="latest-title">Latest activity</span> <ObservedMark />
+          </h2>
+          <ActivityList events={latest} label="Latest tool activity" />
+        </section>
       )}
 
-      {report && <AffectedOperations run={run} index={index} />}
-      {report && <SystemImpact run={run} index={index} />}
-
-      {/* Secondary: compact, side by side on wide screens. */}
-      <div className="doc__secondary">
-        {report && <ReviewFirst run={run} files={files} />}
-        {actions.length > 0 && (
-          <Block title="Next steps">
-            <ol className="steps">
-              {actions.map((action, i) => (
-                <li key={i}>{action}</li>
-              ))}
-            </ol>
-          </Block>
-        )}
-        <Tests run={run} events={events} error={eventsError} checks={checks} />
-        <ConcernsAndLimitations run={run} checks={checks} />
-      </div>
-
-      {loose.length > 0 && (
-        <Block title="Before and after">
-          <div className="quiet-rows">
-            {loose.map((change) => (
-              <Disclosure key={change.id} summary={change.title}>
-                <BehaviorComparison run={run} change={change} index={index} />
-              </Disclosure>
-            ))}
-          </div>
-        </Block>
-      )}
-
-      <Details run={run} events={events} eventsError={eventsError} />
+      <BehavioralChanges run={run} behaviors={behaviors} changed={changed} focus={focus} />
+      {report && behaviors.length === 0 && <ChangedFiles run={run} files={files} />}
+      <SystemImpact run={run} index={index} behaviors={behaviors} changed={changed} />
     </div>
   );
 }

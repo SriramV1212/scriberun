@@ -21,30 +21,106 @@ export function formatRelative(iso: string, now: number = Date.now()): string {
   return new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" });
 }
 
-const TITLE_MAX = 140;
+const TITLE_MAX = 90;
+/** A clause may run a little past TITLE_MAX before cutting mid-clause is the better choice. */
+const CLAUSE_MAX = 110;
+/** Strong breaks first (a colon, semicolon or dash), then a comma after a longer clause. */
+const CLAUSE_BREAKS = [
+  { pattern: /: /g, min: 12 },
+  { pattern: /; /g, min: 12 },
+  { pattern: / [—–] /g, min: 12 },
+  { pattern: /, /g, min: 40 },
+];
 
-/**
- * Derive a short page title from the report summary: its first sentence, shortened at a word
- * boundary. The report has no separate task title, so nothing here is invented.
- */
-export function titleFromSummary(summary: string): string {
-  const firstLine = summary.trim().split(/\r?\n/)[0] ?? "";
-  const sentence = /^.*?[.!?](?=\s|$)/.exec(firstLine)?.[0] ?? firstLine;
-  if (sentence.length <= TITLE_MAX) return sentence;
-  const cut = sentence.slice(0, TITLE_MAX);
-  const atWord = cut.slice(0, Math.max(cut.lastIndexOf(" "), 1)).trimEnd();
-  return `${atWord}…`;
+const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** Prompts can start with markup (pasted-content tags, Markdown headings); a title skips it. */
+function plainText(text: string): string {
+  return text
+    .replace(/<\/?[a-zA-Z][\w-]*(?:\s[^>]*)?>/g, " ")
+    .replace(/^\s*#{1,6}\s+/gm, "")
+    .replace(/[ \t]+/g, " ")
+    .trim();
+}
+
+/** Whether a position is inside parentheses, where a comma separates list items, not clauses. */
+function inParentheses(text: string, at: number): boolean {
+  let depth = 0;
+  for (const char of text.slice(0, at)) {
+    if (char === "(") depth += 1;
+    else if (char === ")") depth = Math.max(0, depth - 1);
+  }
+  return depth > 0;
+}
+
+function firstClause(sentence: string): { at: number; length: number } | null {
+  for (const { pattern, min } of CLAUSE_BREAKS) {
+    for (const match of sentence.matchAll(pattern)) {
+      if (match.index > CLAUSE_MAX) break;
+      if (match.index >= min && !inParentheses(sentence, match.index)) return { at: match.index, length: match[0].length };
+    }
+  }
+  return null;
 }
 
 /**
- * The summary without the sentence already used as the page title, so it is not read twice.
- * A shortened title (ending in "…") did not show the whole sentence, so the summary is kept whole.
+ * A short title for a report or prompt that has none, and the text left to read after it, so the
+ * same words are not shown twice. The title is the first sentence without its closing period. A
+ * long sentence is cut at its first clause (a colon, semicolon, dash or comma), else at a word,
+ * marked "…", and the rest then continues from the cut, also marked "…".
  */
+export function splitTitle(text: string): { title: string; rest: string } {
+  const whole = text.trim();
+  const firstLine = whole.split(/\r?\n/).find((line) => line.trim()) ?? "";
+  const start = whole.indexOf(firstLine);
+  const sentence = /^.*?[.!?](?=\s|$)/.exec(firstLine)?.[0] ?? firstLine;
+  const after = whole.slice(start + sentence.length).trim();
+  const bare = sentence.replace(/(?<!\.)\.$/, "").trim();
+  if (bare.length <= TITLE_MAX) return { title: bare, rest: after };
+  const clause = firstClause(sentence);
+  if (clause) {
+    const remainder = capitalize(sentence.slice(clause.at + clause.length).trim());
+    return { title: sentence.slice(0, clause.at).trim(), rest: [remainder, after].filter(Boolean).join(" ") };
+  }
+  const cut = bare.slice(0, TITLE_MAX);
+  let atWord = cut.slice(0, Math.max(cut.lastIndexOf(" "), 1)).trimEnd();
+  // Never end a title halfway through a parenthesis; stop before it instead.
+  const open = atWord.lastIndexOf(" (");
+  if (inParentheses(sentence, atWord.length) && open >= 40) atWord = atWord.slice(0, open);
+  atWord = atWord.replace(/[,;:]$/, "");
+  const remainder = sentence.slice(atWord.length).trim();
+  return { title: `${atWord}…`, rest: [`…${remainder}`, after].filter(Boolean).join(" ") };
+}
+
+export function titleFromSummary(summary: string): string {
+  return splitTitle(summary).title;
+}
+
+/** The summary without what the title already says. */
 export function summaryAfterTitle(summary: string): string {
-  const text = summary.trim();
-  const title = titleFromSummary(text);
-  if (title.endsWith("…") || !text.startsWith(title)) return text;
-  return text.slice(title.length).trim();
+  return splitTitle(summary).rest;
+}
+
+/** Where a run's title comes from: the report's own title, its summary, or the prompt. */
+export type TitleSource = "report" | "summary" | "prompt" | "none";
+
+export interface RunTitle {
+  title: string;
+  source: TitleSource;
+  /** Text to show under or after the title without repeating it. */
+  rest: string;
+}
+
+/**
+ * The run's title. Newer reports name the task themselves; older ones are titled from their
+ * summary, and runs without a report from the observed prompt. Nothing is invented.
+ */
+export function runTitleOf(run: { title?: string | null; summary: string | null; prompt?: string | null }): RunTitle {
+  if (run.title?.trim()) return { title: run.title.trim(), source: "report", rest: run.summary?.trim() ?? "" };
+  if (run.summary?.trim()) return { ...splitTitle(run.summary), source: "summary" };
+  const prompt = run.prompt ? plainText(run.prompt) : "";
+  if (prompt) return { ...splitTitle(prompt), source: "prompt" };
+  return { title: "Untitled run", source: "none", rest: "" };
 }
 
 const STATUS_LABELS: Record<string, string> = {
