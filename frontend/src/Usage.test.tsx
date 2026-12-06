@@ -62,7 +62,8 @@ async function openRun(detail: RunDetail | (() => RunDetail)) {
   render(<App />);
   await screen.findByRole("heading", { level: 1 });
   await waitFor(() => expect(screen.queryAllByText("Loading…")).toHaveLength(0));
-  // Token usage is secondary detail: it sits in a closed section on the overview.
+  // Token usage is secondary detail: it sits in a closed section of the Details panel.
+  await userEvent.click(screen.getByRole("button", { name: "Details" }));
   const toggle = screen.queryByRole("button", { name: "Token usage (development only)" });
   if (toggle) await userEvent.click(toggle);
 }
@@ -157,6 +158,20 @@ describe("token usage panel", () => {
   it("notes when several report calls were summed", async () => {
     await openRun(detailOf({ usage: { ...usage, report: { ...usage.report!, calls: 2 } } }));
     expect(screen.getByRole("region", { name: TITLE })).toHaveTextContent("2 calls were made; figures are summed.");
+  });
+
+  it("shows what get_run_changes answers added, labelled as an estimate", async () => {
+    const lookups = { calls: 2, result_chars: 8_000, estimated_tokens: 2_000 };
+    await openRun(detailOf({ usage: { ...usage, lookups } }));
+    const region = screen.getByRole("region", { name: TITLE });
+    expect(region).toHaveTextContent("get_run_changes answers");
+    expect(region).toHaveTextContent("About 2,000 input tokens from 2 calls");
+    expect(region).toHaveTextContent("8,000 characters");
+  });
+
+  it("shows nothing about get_run_changes when it was not called", async () => {
+    await openRun(detailOf({ usage: { ...usage, lookups: null } }));
+    expect(screen.getByRole("region", { name: TITLE })).not.toHaveTextContent("get_run_changes");
   });
 
   it("explains a finished run that has no usage without implying monitoring failed", async () => {

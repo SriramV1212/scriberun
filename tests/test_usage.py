@@ -226,6 +226,46 @@ def test_no_report_call_means_no_report_figures(transcript: Path) -> None:
     assert collect_usage(write(transcript, lines), 0)["report"] is None
 
 
+# -- get_run_changes answers -------------------------------------------------------------------------
+
+LOOKUP = "mcp__scriberun__get_run_changes"
+
+
+def lookup_result(block_id: str, content: Any, pid: str = "p1") -> dict[str, Any]:
+    block = {"type": "tool_result", "tool_use_id": block_id, "content": content}
+    return {"type": "user", "promptId": pid, "message": {"role": "user", "content": [block]}}
+
+
+def test_lookup_answers_are_measured_by_size(transcript: Path) -> None:
+    lines = [
+        user(),
+        *assistant("m1", 30, blocks=[tool_use(LOOKUP, {"run_id": "r"}, "t1")]),
+        lookup_result("t1", "x" * 400),
+        *assistant("m2", 30, blocks=[tool_use(LOOKUP, {"run_id": "r", "path": "a"}, "t2")]),
+        lookup_result("t2", [{"type": "text", "text": "y" * 800}]),
+        *assistant("m3", 5, blocks=[tool_use("Read", {"f": 1}, "t3")]),
+        lookup_result("t3", "z" * 10_000),  # another tool's output is not counted
+    ]
+    result = collect_usage(write(transcript, lines), 0)
+    assert result["lookups"] == {"calls": 2, "result_chars": 1200, "estimated_tokens": 300}
+    assert result["report"] is None
+    check_wire(result)
+
+
+def test_no_lookup_call_means_no_lookup_figures(transcript: Path) -> None:
+    lines = [user(), *assistant("m1", 5, blocks=[tool_use("record_run", {"a": 1})])]
+    assert collect_usage(write(transcript, lines), 0)["lookups"] is None
+
+
+def test_lookup_answers_never_leak_their_content(transcript: Path) -> None:
+    lines = [
+        user(),
+        *assistant("m1", 30, blocks=[tool_use(LOOKUP, {"run_id": "SECRET id"}, "t1")]),
+        lookup_result("t1", "SECRET diff text"),
+    ]
+    assert "SECRET" not in json.dumps(collect_usage(write(transcript, lines), 0))
+
+
 # -- incomplete measurements are labelled ------------------------------------------------------------
 
 

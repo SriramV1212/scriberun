@@ -1,4 +1,4 @@
-import { navigate, runHref, useRoute } from "./route";
+import { useRoute } from "./route";
 import RunList from "./RunList";
 import RunPage from "./RunPage";
 import { Shell } from "./Shell";
@@ -10,7 +10,7 @@ export default function App() {
       {route.runId ? (
         <RunPage id={route.runId} route={route} />
       ) : (
-        <RunList onSelect={(id) => navigate(runHref(id))} />
+        <RunList params={route.params} />
       )}
     </Shell>
   );

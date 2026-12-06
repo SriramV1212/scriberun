@@ -2,12 +2,15 @@
  * Tool activity recorded by ScribeRun's hooks. Only a sanitized one-line summary and the outcome
  * are ever stored; a command's exit status shows that it ran, not that the code is correct.
  */
+import { testOutcomeOf } from "./tests";
 import { formatTime } from "./format";
 import { Badge } from "./ui";
 import type { ActivityEvent } from "./types";
 
 export function EventResult({ event }: { event: ActivityEvent }) {
-  const { exit_code: exit, test_run: isTest, subagent } = event.detail;
+  const { exit_code: exit, subagent } = event.detail;
+  // Only commands that really run tests, not ones that merely mention a test runner.
+  const isTest = testOutcomeOf(event) !== null;
   return (
     <span className="activity__result">
       {subagent && <span className="tag">Subagent</span>}

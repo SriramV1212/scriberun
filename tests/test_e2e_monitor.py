@@ -143,6 +143,75 @@ async def test_monitored_coding_run_with_a_mcp_report(claude: FakeClaude, live_a
     assert list((home / "runs").glob("*")) == [], "baseline copies are removed when the run ends"
 
 
+def adapter_params(repo: Path, api_url: str) -> StdioServerParameters:
+    return StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "scriberun.adapter"],
+        env={"SCRIBERUN_API_URL": api_url, "CLAUDE_PROJECT_DIR": str(repo)},
+        cwd=str(repo),
+    )
+
+
+async def changes(client: Client, **arguments: Any) -> tuple[bool, str]:
+    result = await client.call_tool("get_run_changes", arguments)
+    return bool(result.is_error), "".join(getattr(c, "text", "") for c in result.content)
+
+
+async def test_claude_can_read_the_observed_changes_before_reporting(
+    claude: FakeClaude, live_api: str, tmp_path: Path
+) -> None:
+    run_id = claude.prompt("prompt-gc", "Reject empty names in greet()")
+    write_file(
+        claude.repo,
+        "greeter.py",
+        'def greet(n):\n    if not n:\n        raise ValueError("empty")\n    return "Hello, " + n\n',
+    )
+    write_file(claude.repo, "logo.png", b"\x89PNG\r\n\x1a\n\x00\x00binary")
+    claude.tool("Write", 0)
+
+    async with Client(adapter_params(claude.repo, live_api)) as client:
+        # While the run is still active (record_run comes before Stop), the list is current as of
+        # the last file-changing tool call, and carries no diff text.
+        is_error, listing = await changes(client, run_id=run_id)
+        assert not is_error, listing
+        assert "state: running" in listing
+        assert "M greeter.py +2 -0" in listing
+        assert "A logo.png" in listing and "[binary file, no diff]" in listing
+        assert "README.md" not in listing and "scratch.txt" not in listing, "pre-existing edits"
+        assert "ValueError" not in listing
+
+        is_error, diff = await changes(client, run_id=run_id, path="greeter.py")
+        assert not is_error, diff
+        assert '+        raise ValueError("empty")' in diff and "Hand-written" not in diff
+
+        is_error, text = await changes(client, run_id=run_id, path="README.md")
+        assert is_error and "not among the observed changed files" in text
+
+        # The lookup is a read-only tool: the hook records it without rescanning the repository,
+        # so a file written outside any tool shows up only at the next capture (here: Stop).
+        write_file(claude.repo, "late.py", "x = 1\n")
+        claude.tool("Read", tool_name="mcp__scriberun__get_run_changes", tool_input={})
+        files = [f["path"] for f in get(live_api, f"/api/runs/{run_id}/files")["files"]]
+        assert "late.py" not in files
+        result = await client.call_tool(
+            "record_run", {"run_id": run_id, "report": make_report(run_id)}
+        )
+        assert not result.is_error, result
+
+    claude.stop()
+    # After the run ends, the same run can still be read, now as a final capture.
+    async with Client(adapter_params(claude.repo, live_api)) as client:
+        is_error, listing = await changes(client, run_id=run_id)
+    assert not is_error and "state: stopped" in listing and "Final capture" in listing
+    assert "A late.py +1 -0" in listing
+
+    # Another repository cannot read this run, even with its id.
+    other = make_repo(tmp_path / "other-project")
+    async with Client(adapter_params(other, live_api)) as client:
+        is_error, text = await changes(client, run_id=run_id)
+    assert is_error and "another repository" in text
+
+
 async def test_read_only_prompts_leave_no_trace(claude: FakeClaude, live_api: str) -> None:
     run_id = claude.prompt("prompt-ro", "Explain how greet() works")
     claude.tool("Read")

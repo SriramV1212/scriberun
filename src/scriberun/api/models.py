@@ -29,6 +29,8 @@ class RunSummary(BaseModel):
     report_status: str
     # Model-claimed values from the report; None when there is no report.
     task_status: str | None
+    # The report's short title (newer reports only); the frontend falls back to the summary.
+    title: str | None = None
     summary: str | None
     created_at: datetime
     updated_at: datetime
@@ -52,6 +54,7 @@ class RunSummary(BaseModel):
             state=row["state"],
             report_status="received" if row["has_report"] else "missing",
             task_status=row["task_status"],
+            title=row.get("title"),
             summary=row["summary"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],

@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 
 /** The two views of a run. */
-export const VIEWS = ["overview", "changes"] as const;
+export const VIEWS = ["overview", "files"] as const;
 export type View = (typeof VIEWS)[number];
 
 export interface Route {
@@ -12,25 +12,42 @@ export interface Route {
 }
 
 const RUN_HASH = /^#\/runs\/([0-9a-fA-F-]{36})(?:\/([a-z]+))?\/?(?:\?(.*))?$/;
+/** The run list, with its search, filter and sort in the query: `#/?q=retry&sort=oldest`. */
+const LIST_HASH = /^#?\/?(?:\?(.*))?$/;
 const ROUTE_EVENT = "scriberun:route";
 
 /**
- * Views that used to exist, and where their links lead now: a behavior change opens in Changes
- * (its `change` parameter selects one of its files), test results are on the overview.
+ * Views that used to exist, and where their links lead now: Changes is now Files, a behavior
+ * change opens in Files (its `change` parameter selects one of its files), and test results are
+ * on the overview.
  */
-const FORMER_VIEWS: Record<string, View> = { behavior: "changes", verification: "overview" };
+const FORMER_VIEWS: Record<string, View> = { changes: "files", behavior: "files", verification: "overview" };
 
 /** `#/runs/<id>` (overview), `#/runs/<id>/<view>` and `#/runs/<id>/<view>?file=src/a.py`. */
 export function parseHash(hash: string): Route {
   const match = RUN_HASH.exec(hash);
-  if (!match) return { runId: null, view: "overview", params: {} };
+  if (!match) return { runId: null, view: "overview", params: queryParams(LIST_HASH.exec(hash)?.[1]) };
   const name = match[2] ?? "";
   const view = (VIEWS as readonly string[]).includes(name) ? (name as View) : (FORMER_VIEWS[name] ?? "overview");
+  return { runId: match[1], view, params: queryParams(match[3]) };
+}
+
+function queryParams(query: string | undefined): Record<string, string> {
   const params: Record<string, string> = {};
-  new URLSearchParams(match[3] ?? "").forEach((value, key) => {
+  new URLSearchParams(query ?? "").forEach((value, key) => {
     params[key] = value;
   });
-  return { runId: match[1], view, params };
+  return params;
+}
+
+/** The run list's address with these settings; empty values are left out. */
+export function listHref(params: Record<string, string | null | undefined>): string {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value) query.set(key, value);
+  }
+  const text = query.toString();
+  return text ? `#/?${text}` : "#/";
 }
 
 export function runHref(runId: string, view: View = "overview", params: Record<string, string | null | undefined> = {}): string {

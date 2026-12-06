@@ -461,6 +461,17 @@ def test_a_report_that_arrived_first_is_upgraded_by_the_late_run_start(client: T
     assert detail["state"] == "running" and detail["prompt"] and detail["report"] is not None
 
 
+def test_the_run_list_carries_the_report_title_when_there_is_one(client: TestClient) -> None:
+    titled, untitled = str(uuid.uuid4()), str(uuid.uuid4())
+    submission = make_submission(titled)
+    submission["report"]["title"] = "Validate greet() input"
+    client.post("/api/reports", json=submission)
+    client.post("/api/reports", json=make_submission(untitled))
+    titles = {run["run_id"]: run["title"] for run in client.get("/api/runs").json()}
+    assert titles == {titled: "Validate greet() input", untitled: None}
+    assert client.get(f"/api/runs/{titled}").json()["title"] == "Validate greet() input"
+
+
 def test_report_only_runs_remain_unobserved_and_listed(client: TestClient) -> None:
     run_id = str(uuid.uuid4())
     client.post("/api/reports", json=make_submission(run_id))

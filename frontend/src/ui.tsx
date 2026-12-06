@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { stateLabel, stateNote, statusLabel } from "./format";
 import type { RunSummary } from "./types";
 
@@ -29,39 +29,55 @@ export function taskTone(status: string | null): Tone {
   return (status && TASK_TONES[status]) || "neutral";
 }
 
-const STATE_TONES: Record<string, Tone> = {
-  running: "live",
-  stopped: "neutral",
-  interrupted: "warn",
-  errored: "bad",
-  stale: "warn",
-};
+/** Observed endings worth a word. A normal stop is the expected end, so it adds nothing. */
+const ABNORMAL_STATES = new Set(["interrupted", "errored", "stale"]);
 
-/** What ScribeRun itself observed (hooks), as opposed to what the agent reported. */
-export function StateBadge({ run }: { run: Pick<RunSummary, "state"> & { stop_reason?: string | null } }) {
-  return (
-    <Badge tone={STATE_TONES[run.state] ?? "neutral"} title={stateNote(run.state, run.stop_reason ?? null)}>
-      {stateLabel(run.state)}
-    </Badge>
-  );
+export interface RunStatusInfo {
+  /** One word or short phrase: the run's status. */
+  label: string;
+  tone: Tone;
+  /** What ScribeRun observed, only when it adds something to the label (an abnormal ending). */
+  note: string | null;
+  /** Says where the status comes from. */
+  hint: string;
 }
 
 /**
- * The agent-reported task status. Without a report: "Report pending" while the run is live,
- * otherwise "Analysis unavailable".
+ * One status per run. Two facts feed it: how the session ended, which ScribeRun observes
+ * (running, stopped, interrupted, errored, stale), and how the agent says the task went
+ * (completed, incomplete, failed). While a run is running that is its status; afterwards the
+ * agent's outcome is, or "Analysis unavailable" without a report. "Stopped" is the normal end and
+ * is never shown; an abnormal ending is added as a note.
  */
-export function RunStatusBadge({ run }: { run: RunSummary }) {
-  if (run.report_status === "missing") {
-    return run.state === "running" ? (
-      <Badge tone="neutral">Report pending</Badge>
-    ) : (
-      <Badge tone="warn">Analysis unavailable</Badge>
-    );
+export function runStatusOf(run: Pick<RunSummary, "state" | "report_status" | "task_status"> & { stop_reason?: string | null }): RunStatusInfo {
+  const observed = stateNote(run.state, run.stop_reason ?? null);
+  const note = ABNORMAL_STATES.has(run.state) ? stateLabel(run.state) : run.state === "unobserved" ? "Report only" : null;
+  if (run.state === "running") {
+    return {
+      label: "Running",
+      tone: "live",
+      note: null,
+      hint: `${observed}${run.report_status === "missing" ? " The agent has not reported yet." : ""}`,
+    };
   }
+  if (run.report_status === "missing") {
+    return { label: "Analysis unavailable", tone: "warn", note, hint: `The agent sent no report. ${observed}` };
+  }
+  return {
+    label: statusLabel(run.task_status),
+    tone: taskTone(run.task_status),
+    note,
+    hint: `Reported by the agent, not verified. ${observed}`,
+  };
+}
+
+/** The run's status as a dot and a word, with the observed note beside it when there is one. */
+export function RunStatus({ status, className }: { status: RunStatusInfo; className?: string }) {
   return (
-    <Badge tone={taskTone(run.task_status)} title="Status reported by the agent">
-      {statusLabel(run.task_status)}
-    </Badge>
+    <span className={`run-status${className ? ` ${className}` : ""}`} title={status.hint}>
+      <span className={`status status--${status.tone}`}>{status.label}</span>
+      {status.note && <span className="run-status__note">{status.note}</span>}
+    </span>
   );
 }
 
@@ -220,5 +236,54 @@ export function Notice({
     <div className={`notice notice--${tone}`} role={role}>
       {children}
     </div>
+  );
+}
+
+/**
+ * Background that helps but is not needed to act: behind a small "i" button, opened by click,
+ * tap or keyboard (never hover only), closed by Escape or a click elsewhere.
+ */
+export function InfoTip({ label, children }: { label: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (event: MouseEvent) => {
+      if (!ref.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  return (
+    <span className="info" ref={ref}>
+      <button
+        type="button"
+        className="info__button"
+        aria-label={label}
+        title={label}
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+          <circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" strokeWidth="1.3" />
+          <path d="M8 7.2v3.8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+          <circle cx="8" cy="5" r="0.9" fill="currentColor" />
+        </svg>
+      </button>
+      {open && (
+        <span id={panelId} role="note" className="info__panel">
+          {children}
+        </span>
+      )}
+    </span>
   );
 }

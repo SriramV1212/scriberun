@@ -6,7 +6,7 @@ import uuid
 import pytest
 from pydantic import ValidationError
 
-from conftest import FIXTURES, make_report, strip_defaults, v2_fields
+from conftest import FIXTURES, make_report, strip_defaults, v2_fields, v3_fields
 from scriberun.schemas import RunReport
 
 
@@ -54,7 +54,7 @@ def test_run_id_must_be_a_uuid() -> None:
 
 def test_wrong_schema_version_rejected() -> None:
     with pytest.raises(ValidationError):
-        validate(make_report(schema_version=3))
+        validate(make_report(schema_version=4))
     with pytest.raises(ValidationError):
         validate(make_report(schema_version=0))
 
@@ -64,6 +64,17 @@ def test_summary_is_bounded_and_nonblank() -> None:
         validate(make_report(summary="x" * 4001))
     with pytest.raises(ValidationError):
         validate(make_report(summary="   "))
+
+
+def test_title_is_optional_short_and_nonblank() -> None:
+    assert validate(make_report()).title is None, "older reports have no title"
+    assert validate(make_report(title="  Retry failed webhook deliveries ")).title == (
+        "Retry failed webhook deliveries"
+    )
+    with pytest.raises(ValidationError):
+        validate(make_report(title="x" * 101))
+    with pytest.raises(ValidationError):
+        validate(make_report(title="   "))
 
 
 def test_list_sizes_are_bounded() -> None:
@@ -151,10 +162,10 @@ def test_stored_version_1_report_still_validates_with_empty_new_fields() -> None
     assert strip_defaults(report.model_dump(mode="json")) == strip_defaults(stored)
 
 
-def test_new_reports_default_to_version_2() -> None:
+def test_new_reports_default_to_version_3() -> None:
     data = make_report()
     del data["schema_version"]
-    assert validate(data).schema_version == 2
+    assert validate(data).schema_version == 3
 
 
 def test_version_2_fields_round_trip() -> None:
@@ -204,7 +215,7 @@ def test_version_2_paths_must_be_repo_relative(path: str) -> None:
 def test_version_2_fields_are_bounded_and_strict() -> None:
     note = {"path": "a.py", "role": "x"}
     with pytest.raises(ValidationError):
-        validate(make_report(file_notes=[{**note, "path": f"f{i}.py"} for i in range(61)]))
+        validate(make_report(file_notes=[{**note, "path": f"f{i}.py"} for i in range(301)]))
     with pytest.raises(ValidationError):
         validate(make_report(file_notes=[{**note, "role": "x" * 301}]))
     with pytest.raises(ValidationError):
@@ -440,3 +451,161 @@ def test_file_explanations_are_bounded_and_strict() -> None:
     broken(lambda d: d["review_guide"].update(items=[d["review_guide"]["items"][0]] * 9))
     broken(lambda d: d["review_guide"]["items"][0].update(priority="high"))
     broken(lambda d: d["review_guide"]["items"][0].pop("check"))
+
+
+# -- version 3: operations, impacts and flows ------------------------------------------------------
+
+
+def test_version_3_fields_round_trip() -> None:
+    data = make_report(**{**v2_fields(), **v3_fields()})
+    report = validate(data)
+    assert report.schema_version == 3
+    dumped = report.model_dump(mode="json")
+    assert strip_defaults(dumped) == strip_defaults(data)
+    (operation, brief) = report.operations
+    assert operation.flow and not (brief.flow or brief.before or brief.after)
+    assert [step.kind for step in operation.flow] == ["call", "failure", "call"]
+    assert report.impacts[0].operation_ids == ["op-1"]
+
+
+def test_earlier_reports_get_empty_version_3_fields() -> None:
+    for data in (make_report(), make_report(**v2_fields())):
+        dumped = validate(data).model_dump(mode="json")
+        assert dumped["operations"] == [] and dumped["impacts"] == []
+        assert dumped["nodes"][0]["status"] is None
+        assert dumped["schema_version"] == data["schema_version"]
+    stored = json.loads((FIXTURES / "report_v1_stored.json").read_text())
+    assert validate(stored).operations == []
+
+
+def test_flow_steps_default_to_a_plain_call() -> None:
+    data = make_report(**v3_fields())
+    data["operations"][0]["flow"] = [{"source": "node-1", "target": "node-2", "action": "calls"}]
+    step = validate(data).operations[0].flow[0]
+    assert (step.kind, step.phase, step.data, step.condition) == ("call", "after", None, None)
+
+
+def test_an_operation_can_say_it_is_new_or_removed_and_is_unknown_otherwise() -> None:
+    data = make_report(**v3_fields())
+    assert validate(data).operations[0].status is None
+    data["operations"][0]["status"] = "added"
+    assert validate(data).operations[0].status == "added"
+    data["operations"][0]["status"] = "renamed"
+    with pytest.raises(ValidationError):
+        validate(data)
+
+
+def test_references_between_operations_impacts_and_nodes_are_checked() -> None:
+    def rejected(mutate, message: str) -> None:
+        data = make_report(**v3_fields())
+        mutate(data)
+        with pytest.raises(ValidationError, match=message):
+            validate(data)
+
+    op = lambda d: d["operations"][0]  # noqa: E731
+    impact = lambda d: d["impacts"][0]  # noqa: E731
+    rejected(lambda d: op(d)["flow"][0].update(target="ghost"), "unknown node 'ghost'")
+    rejected(lambda d: op(d).update(node_ids=["ghost"]), "unknown node 'ghost'")
+    rejected(lambda d: impact(d).update(operation_ids=["op-9"]), "unknown operation 'op-9'")
+    rejected(lambda d: impact(d).update(node_ids=["ghost"]), "unknown node 'ghost'")
+    rejected(
+        lambda d: impact(d).update(operation_ids=[], node_ids=[], paths=[]),
+        "must reference an operation, node or path",
+    )
+    rejected(lambda d: d["operations"].append(dict(op(d))), "duplicate id 'op-1'")
+
+
+def test_detailed_operations_have_no_hard_limit_but_the_total_is_bounded() -> None:
+    def operations(count: int) -> list[dict]:
+        return [
+            {"id": f"op-{i}", "title": f"Operation {i}", "summary": "s", "after": ["a"]}
+            for i in range(count)
+        ]
+
+    # Prioritizing about six is guidance in the instructions, not a reason to reject a report.
+    assert len(validate(make_report(operations=operations(12))).operations) == 12
+    with pytest.raises(ValidationError):
+        validate(make_report(operations=operations(13)))
+
+
+def test_the_realistic_example_report_is_valid() -> None:
+    """The example in tests/fixtures is what a full v3 report looks like (also used in docs)."""
+    data = json.loads((FIXTURES / "report_v3_example.json").read_text())
+    report = validate(data)
+    assert report.schema_version == 3, "Claude does not send a version; new reports are v3"
+    assert report.behavior_changes == [] and report.review_guide.start_here == []
+    assert {i.category for i in report.impacts} <= {
+        "business_logic", "api", "security", "auth", "data", "reliability", "concurrency",
+        "caching", "performance", "observability", "configuration", "architecture",
+    }  # fmt: skip
+    assert contained(data, report.model_dump(mode="json")), "nothing sent is lost or rewritten"
+
+
+def contained(sent: object, served: object) -> bool:
+    """Everything that was sent is present, unchanged, in what was served (defaults may be added)."""
+    if isinstance(sent, dict):
+        return isinstance(served, dict) and all(
+            k in served and contained(v, served[k]) for k, v in sent.items()
+        )
+    if isinstance(sent, list):
+        return (
+            isinstance(served, list)
+            and len(sent) == len(served)
+            and all(contained(a, b) for a, b in zip(sent, served, strict=True))
+        )
+    return sent == served
+
+
+def test_fields_hidden_from_claude_are_still_accepted() -> None:
+    """Replaced fields are out of the model-facing schema but older reports keep validating."""
+    schema = json.dumps(RunReport.model_json_schema())
+    for hidden in ("behavior_changes", "start_here", "related_node_ids", "schema_version"):
+        assert f'"{hidden}"' not in schema, hidden
+    assert "BehaviorChange" not in schema and "ReviewFocus" not in schema
+    stored = validate(json.loads((FIXTURES / "report_v1_stored.json").read_text()))
+    assert stored.schema_version == 1 and stored.behavior_changes
+    legacy = validate(make_report(**v2_fields()))
+    assert legacy.review_guide.start_here and legacy.nodes[0].related_node_ids == ["node-2"]
+
+
+@pytest.mark.parametrize("category", ["authentication", "database", "vibes"])
+def test_unknown_impact_categories_are_rejected(category: str) -> None:
+    data = make_report(**v3_fields())
+    data["impacts"][0]["category"] = category
+    with pytest.raises(ValidationError):
+        validate(data)
+
+
+def test_version_3_fields_are_bounded_and_strict() -> None:
+    def broken(mutate) -> None:
+        data = make_report(**v3_fields())
+        mutate(data)
+        with pytest.raises(ValidationError):
+            validate(data)
+
+    op = lambda d: d["operations"][0]  # noqa: E731
+    broken(lambda d: op(d)["flow"][0].update(kind="teleport"))
+    broken(lambda d: op(d).update(flow=[op(d)["flow"][0]] * 41))
+    broken(lambda d: op(d).update(before=["x"] * 21))
+    broken(lambda d: op(d).update(paths=["../outside.py"]))
+    broken(lambda d: op(d).update(line=3))
+    broken(lambda d: op(d).pop("summary"))
+    broken(lambda d: d["impacts"][0].update(category="vibes"))
+    broken(lambda d: d["impacts"][0].update(paths=["/abs/path.py"]))
+    broken(lambda d: d.update(impacts=[d["impacts"][0]] * 13))
+    broken(lambda d: d["nodes"][0].update(status="rewritten"))
+
+
+def test_every_changed_file_can_have_a_note_even_in_a_large_run() -> None:
+    """The description asks for one note per changed file; the limit leaves room for large runs."""
+    from scriberun.schemas import MAX_FILE_NOTES
+
+    notes = [
+        {"path": f"src/m{i}.py", "role": "Module.", "change": "Renamed a variable."}
+        for i in range(MAX_FILE_NOTES)
+    ]
+    assert len(validate(make_report(file_notes=notes)).file_notes) == MAX_FILE_NOTES == 300
+    with pytest.raises(ValidationError):
+        validate(make_report(file_notes=[*notes, {"path": "x.py", "role": "r"}]))
+    description = RunReport.model_json_schema()["properties"]["file_notes"]["description"]
+    assert "every changed file" in description and "worth explaining" not in description

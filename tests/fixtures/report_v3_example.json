@@ -1,0 +1,196 @@
+{
+  "run_id": "5f0c2a9e-3b7d-4c1e-9a62-8d4e7b1f0c3a",
+  "task_status": "completed",
+  "summary": "Made payment event processing idempotent. The consumer now records each event id in a new processed_events table inside the same transaction that applies the payment, skips ids it has already seen, and commits the Kafka offset only after that transaction commits. A daily job deletes old event ids after a configurable retention period.",
+  "file_notes": [
+    {
+      "path": "app/payments/consumer.py",
+      "role": "Kafka consumer for the payments topic: decodes payment events, applies them to the ledger, and commits offsets. Holds PaymentEventConsumer and its handle() method.",
+      "change": "handle() deduplicates events by id and commits the offset after the database transaction.",
+      "why": "Kafka redelivers messages after a rebalance or crash, and each redelivery charged the customer again.",
+      "group": "Payments",
+      "significance": "behavior",
+      "logic_changes": [
+        {
+          "title": "Duplicate payment events are skipped",
+          "significance": "behavior",
+          "before": "Every received event was applied to the ledger, so a redelivered event was applied twice.",
+          "after": "In one transaction, handle() records the event id with mark_processed(); if the id was already recorded it skips the event and only commits the offset.",
+          "why": "Redelivery is normal in Kafka (at-least-once delivery).",
+          "consequences": "Correctness now depends on producers giving each event a unique, stable event_id.",
+          "symbols": ["PaymentEventConsumer.handle", "mark_processed"],
+          "anchors": ["if not mark_processed(conn, event.event_id):"]
+        },
+        {
+          "title": "Offset committed only after the transaction",
+          "significance": "behavior",
+          "before": "The offset was committed before apply_payment() ran, so a crash in between lost the event.",
+          "after": "The offset is committed after the transaction commits; if apply_payment() raises, the transaction rolls back and the message is redelivered.",
+          "why": "Committing first traded duplicates for lost payments.",
+          "consequences": "A failing event is retried until it succeeds, so a permanently bad event blocks its partition.",
+          "symbols": ["PaymentEventConsumer.handle"],
+          "anchors": ["self.consumer.commit(message)"]
+        }
+      ],
+      "related": [
+        {"path": "app/payments/repository.py", "how": "calls mark_processed() to record the event id"},
+        {"path": "app/payments/ledger.py", "how": "calls apply_payment() inside the same transaction"}
+      ],
+      "review": "Check that nothing else commits the offset before handle() returns."
+    },
+    {
+      "path": "app/payments/repository.py",
+      "role": "Database access for payments: queries and writes used by the consumer and the API.",
+      "change": "Adds mark_processed(), which records an event id and reports whether it was new.",
+      "why": "The consumer needs an atomic seen-before check.",
+      "group": "Payments",
+      "significance": "behavior",
+      "logic_changes": [
+        {
+          "title": "Atomic seen-before check",
+          "significance": "behavior",
+          "after": "INSERT ... ON CONFLICT (event_id) DO NOTHING; returns True when a row was inserted.",
+          "why": "A unique constraint settles races between two consumers handling the same event.",
+          "consequences": "Must run on the caller's connection so it rolls back with the payment.",
+          "symbols": ["mark_processed"],
+          "anchors": ["ON CONFLICT (event_id) DO NOTHING"]
+        }
+      ],
+      "related": [{"path": "migrations/0007_processed_events.sql", "how": "writes to the table it creates"}]
+    },
+    {
+      "path": "migrations/0007_processed_events.sql",
+      "role": "Schema migration that creates the processed_events table.",
+      "change": "New table: event_id (primary key) and processed_at, with an index on processed_at for cleanup.",
+      "why": "Stores the ids of events that were already applied.",
+      "group": "Database",
+      "significance": "behavior"
+    },
+    {
+      "path": "app/jobs/cleanup_processed_events.py",
+      "role": "Daily job that deletes processed event ids older than the retention period.",
+      "change": "New file.",
+      "why": "Without cleanup the table grows with every payment.",
+      "group": "Jobs",
+      "significance": "behavior",
+      "logic_changes": [
+        {
+          "title": "Old event ids are deleted in batches",
+          "significance": "behavior",
+          "after": "Deletes rows older than PAYMENT_DEDUP_RETENTION_DAYS, 1,000 at a time.",
+          "consequences": "An event redelivered after the retention period would be applied again.",
+          "symbols": ["cleanup_processed_events"],
+          "anchors": ["DELETE FROM processed_events"]
+        }
+      ]
+    },
+    {
+      "path": "app/settings.py",
+      "role": "Application settings read from environment variables.",
+      "change": "Adds PAYMENT_DEDUP_RETENTION_DAYS (default 14).",
+      "group": "Configuration",
+      "significance": "supporting"
+    },
+    {
+      "path": "tests/payments/test_consumer.py",
+      "role": "Tests for the payment consumer.",
+      "change": "Adds tests for a redelivered event, a failing apply_payment(), and two consumers racing on one event.",
+      "group": "Tests",
+      "significance": "supporting"
+    },
+    {
+      "path": "docs/payments.md",
+      "role": "Developer notes on the payments pipeline.",
+      "change": "Documents the deduplication and the retention setting.",
+      "group": "Docs",
+      "significance": "cosmetic"
+    }
+  ],
+  "directory_notes": [
+    {"path": "app/jobs", "role": "Scheduled background jobs.", "contribution": "Holds the new cleanup job."}
+  ],
+  "context_files": [
+    {
+      "path": "app/payments/ledger.py",
+      "role": "Applies payments to customer balances.",
+      "relevance": "apply_payment() is now called only for new events, inside the dedup transaction."
+    }
+  ],
+  "nodes": [
+    {"id": "kafka", "kind": "service", "name": "Kafka payments topic", "responsibility": "Delivers payment events at least once.", "behavior_change": "unchanged", "status": "unchanged"},
+    {"id": "consumer", "kind": "class", "name": "PaymentEventConsumer", "responsibility": "Consumes payment events and applies them.", "behavior_change": "Deduplicates events and commits offsets after the transaction.", "status": "changed", "group": "Payments", "source_refs": [{"path": "app/payments/consumer.py", "symbol": "PaymentEventConsumer"}]},
+    {"id": "handle", "parent_id": "consumer", "kind": "method", "name": "handle", "responsibility": "Processes one message.", "behavior_change": "Checks the event id first and commits the offset last.", "status": "changed", "group": "Payments", "source_refs": [{"path": "app/payments/consumer.py", "symbol": "PaymentEventConsumer.handle"}], "relations": [{"target": "mark_processed", "label": "calls"}, {"target": "apply_payment", "label": "calls"}]},
+    {"id": "mark_processed", "kind": "function", "name": "mark_processed", "responsibility": "Records an event id and says whether it was new.", "behavior_change": "New.", "status": "added", "group": "Payments", "source_refs": [{"path": "app/payments/repository.py", "symbol": "mark_processed"}], "relations": [{"target": "processed_events", "label": "writes to"}]},
+    {"id": "processed_events", "kind": "other", "name": "processed_events table", "responsibility": "Ids of events already applied.", "behavior_change": "New.", "status": "added", "group": "Database", "source_refs": [{"path": "migrations/0007_processed_events.sql"}]},
+    {"id": "apply_payment", "kind": "function", "name": "apply_payment", "responsibility": "Updates the customer balance.", "behavior_change": "unchanged", "status": "unchanged", "source_refs": [{"path": "app/payments/ledger.py", "symbol": "apply_payment"}]},
+    {"id": "cleanup_job", "kind": "function", "name": "cleanup_processed_events", "responsibility": "Deletes old event ids.", "behavior_change": "New.", "status": "added", "group": "Jobs", "source_refs": [{"path": "app/jobs/cleanup_processed_events.py", "symbol": "cleanup_processed_events"}], "relations": [{"target": "processed_events", "label": "deletes from"}]}
+  ],
+  "operations": [
+    {
+      "id": "process-payment-event",
+      "title": "Process a payment event",
+      "summary": "Each event is applied at most once, and the offset is committed only after the payment is stored.",
+      "why": "Redelivered events charged customers twice; committing early could lose payments.",
+      "trigger": "A message on the payments Kafka topic",
+      "before": [
+        "Consumer receives the message",
+        "Commits the offset",
+        "Applies the payment to the ledger"
+      ],
+      "after": [
+        "Consumer receives the message",
+        "Opens a transaction and records the event id",
+        "If the id was already recorded, skips the payment",
+        "Otherwise applies the payment in the same transaction",
+        "Commits the transaction, then the offset"
+      ],
+      "flow": [
+        {"source": "kafka", "target": "handle", "action": "delivers a payment event", "phase": "both", "kind": "async", "data": "event_id, customer_id, amount"},
+        {"source": "handle", "target": "kafka", "action": "commits the offset before applying", "phase": "before", "kind": "call"},
+        {"source": "handle", "target": "mark_processed", "action": "records the event id", "phase": "after", "kind": "call", "data": "event_id"},
+        {"source": "mark_processed", "target": "processed_events", "action": "inserts the id unless it exists", "phase": "after", "kind": "data"},
+        {"source": "handle", "target": "apply_payment", "action": "applies the payment", "phase": "both", "kind": "call", "data": "customer_id, amount", "condition": "only if the event id was new"},
+        {"source": "apply_payment", "target": "handle", "action": "raises; the transaction rolls back and the message is redelivered", "phase": "after", "kind": "failure", "condition": "if the ledger update fails"},
+        {"source": "handle", "target": "kafka", "action": "commits the offset after the transaction", "phase": "after", "kind": "call"}
+      ],
+      "paths": ["app/payments/consumer.py", "app/payments/repository.py", "migrations/0007_processed_events.sql"]
+    },
+    {
+      "id": "cleanup-event-ids",
+      "title": "Clean up processed event ids",
+      "summary": "New daily job deletes event ids older than PAYMENT_DEDUP_RETENTION_DAYS.",
+      "node_ids": ["cleanup_job", "processed_events"],
+      "paths": ["app/jobs/cleanup_processed_events.py", "app/settings.py"]
+    }
+  ],
+  "impacts": [
+    {"category": "business_logic", "summary": "A customer is charged once per event, even when Kafka redelivers it.", "high": true, "operation_ids": ["process-payment-event"]},
+    {"category": "data", "summary": "New processed_events table, written on every payment and pruned daily.", "operation_ids": ["process-payment-event", "cleanup-event-ids"], "paths": ["migrations/0007_processed_events.sql"]},
+    {"category": "concurrency", "summary": "Two consumers handling the same event are settled by the unique event_id; only one applies it.", "node_ids": ["mark_processed"]},
+    {"category": "reliability", "summary": "A failed payment is retried instead of lost, but a permanently failing event blocks its partition.", "high": true, "operation_ids": ["process-payment-event"]},
+    {"category": "configuration", "summary": "New setting PAYMENT_DEDUP_RETENTION_DAYS (default 14).", "paths": ["app/settings.py"]}
+  ],
+  "decisions": [
+    {"choice": "Deduplicate in the database with a unique key", "reason": "It is atomic with the ledger update and needs no new infrastructure.", "alternatives_recorded": ["An in-memory set of recent ids (lost on restart)"]}
+  ],
+  "verification": [
+    {"check": "pytest tests/payments -q", "outcome": "passed", "evidence": "18 passed"}
+  ],
+  "invariants": [
+    "The event id is recorded and the payment applied in the same transaction.",
+    "The offset is committed only after that transaction commits."
+  ],
+  "review_guide": {
+    "items": [
+      {"title": "Permanently failing events block a partition", "why": "Offsets are no longer committed when apply_payment() raises.", "check": "Whether a dead-letter path is needed for events that can never succeed.", "path": "app/payments/consumer.py", "symbol": "PaymentEventConsumer.handle", "high": true},
+      {"title": "Retention shorter than the redelivery window", "why": "An event redelivered after cleanup would be applied again.", "check": "That 14 days exceeds the topic's retention.", "path": "app/jobs/cleanup_processed_events.py"}
+    ],
+    "next_actions": [
+      "Run migration 0007 before deploying the consumer.",
+      "Schedule cleanup_processed_events daily."
+    ]
+  },
+  "limitations": [
+    "The migration was not run against a real database; only unit tests with a test database ran."
+  ]
+}

@@ -1,9 +1,12 @@
 /**
- * Changes: the run's files in the sidebar and the selected file across the page. The files the
- * agent asked to review first lead the list, numbered as on the overview, and the view opens on
- * the first of them. A file reads top to bottom: what ScribeRun observed about it, the agent's
- * explanation (one line per logic change, opened on request), then the captured diff at full
- * width. The explanation and the diff are labelled, so a claim is never mistaken for evidence.
+ * Files: the files this run changed, as ScribeRun observed them, in the sidebar as a folder tree,
+ * and the selected file across the page. Every observed file is listed whether or not the agent
+ * explained it, and only these are counted and stepped through with j and k. Files the report
+ * explains without a change captured in this run (for example work from an interrupted earlier
+ * prompt), and unchanged files it read for context, sit in their own collapsed groups. A file
+ * reads top to bottom: its name, path and observed change, the agent's explanation
+ * (responsibility, what changed, why, then each logic change linked to its lines), then the
+ * captured diff at full width. A claim is never presented as a captured change.
  */
 import {
   memo,
@@ -18,11 +21,13 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { fetchFileDiff } from "./api";
-import { lineKey, locate, parseDiff, splitRows, type Hunk, type Location } from "./diff";
-import { Comparisons, FileExplain, type NumberedItem } from "./FileExplain";
+import { lineKey, locate, parseDiff, splitRows, startLine, type Hunk, type Location } from "./diff";
+import { languageOf, tokenizeLines, type Token } from "./highlight";
+import { ContextExplain, FileExplain, initiallyOpen, NoExplanation } from "./FileExplain";
 import { CHANGE_LABELS, CHANGE_LETTERS, noDiffReason } from "./format";
 import { useHotkeys, useMediaQuery, usePolling } from "./hooks";
 import {
+  behaviorsOf,
   explainedChanges,
   fileEntries,
   groupEntries,
@@ -30,12 +35,13 @@ import {
   pathsForChange,
   pathsOfNode,
   reportedPaths,
-  reviewPriorities,
+  UNGROUPED,
   type FileEntry,
   type ReportIndex,
 } from "./report";
-import { navigate, runHref, type Route } from "./route";
-import { Kbd, LineCounts, Notice, ObservedMark, PathText } from "./ui";
+import { navigate, runHref, useLinkHandler, type Route } from "./route";
+import { findEarlierChanges, type EarlierChange } from "./earlier";
+import { InfoTip, Kbd, LineCounts, Notice } from "./ui";
 import type { ChangedFile, ContextFile, FileList, RunDetail } from "./types";
 
 // -------------------------------------------------------------------------------------------------
@@ -83,12 +89,16 @@ export function flattenTree<T extends { path: string }>(node: DirNode<T>): T[] {
 // File list rows
 // -------------------------------------------------------------------------------------------------
 
-function FileStatus({ file }: { file: ChangedFile | null }) {
+/** How a file without a captured change is described: in an observed run, or a report-only run. */
+const NOT_CHANGED = "Not changed in this run";
+const NOT_OBSERVED = "Not observed";
+
+function FileStatus({ file, noneLabel }: { file: ChangedFile | null; noneLabel: string }) {
   if (!file) {
     return (
       <span className="file-status file-status--none">
         <span aria-hidden="true">·</span>
-        <span className="sr-only">No change observed</span>
+        <span className="sr-only">{noneLabel}</span>
       </span>
     );
   }
@@ -140,28 +150,21 @@ function FileRow({
   entry,
   selected,
   showDir,
-  rank,
   onSelect,
+  noneLabel = NOT_CHANGED,
 }: {
   entry: FileEntry;
   selected: boolean;
   showDir: boolean;
-  /** The file's first review item, for rows in "Review first". */
-  rank?: NumberedItem;
   onSelect: (path: string) => void;
+  noneLabel?: string;
 }) {
   const folder = parentName(entry.path);
   return (
     <SelectableRow path={entry.path} selected={selected} onSelect={onSelect}>
-      {rank && (
-        <span className={`tree__rank${rank.item.high ? " tree__rank--high" : ""}`} aria-hidden="true">
-          {rank.n}
-        </span>
-      )}
-      <FileStatus file={entry.file} />{" "}
+      <FileStatus file={entry.file} noneLabel={noneLabel} />{" "}
       <span className="tree__name">{entry.path.split("/").pop()}</span>{" "}
       {showDir && folder && <span className="tree__dir-hint">{folder}</span>}
-      {rank?.item.high && <span className="sr-only">(high review priority) </span>}
       {entry.file?.content === "text" && <LineCounts additions={entry.file.additions} deletions={entry.file.deletions} />}
     </SelectableRow>
   );
@@ -174,6 +177,7 @@ function TreeLevel({
   selected,
   index,
   onSelect,
+  noneLabel,
 }: {
   node: DirNode<FileEntry>;
   collapsed: Set<string>;
@@ -181,6 +185,7 @@ function TreeLevel({
   selected: string | null;
   index: ReportIndex;
   onSelect: (path: string) => void;
+  noneLabel: string;
 }) {
   return (
     <>
@@ -208,6 +213,7 @@ function TreeLevel({
                   selected={selected}
                   index={index}
                   onSelect={onSelect}
+                  noneLabel={noneLabel}
                 />
               </ul>
             )}
@@ -215,7 +221,7 @@ function TreeLevel({
         );
       })}
       {node.files.map((entry) => (
-        <FileRow key={entry.path} entry={entry} selected={entry.path === selected} showDir={false} onSelect={onSelect} />
+        <FileRow key={entry.path} entry={entry} selected={entry.path === selected} showDir={false} onSelect={onSelect} noneLabel={noneLabel} />
       ))}
     </>
   );
@@ -263,7 +269,7 @@ const HUNK_START = /^@@ -(\d+)(?:,\d+)? \+(\d+)/;
 export function sectionStart(hunk: Hunk): string {
   const match = HUNK_START.exec(hunk.header);
   if (!match) return hunk.header;
-  return `Line ${Number(match[2]) || Number(match[1])}`;
+  return `From line ${Number(match[2]) || Number(match[1])}`;
 }
 
 function Mark({ number, onMark }: { number: number | undefined; onMark: (i: number) => void }) {
@@ -281,6 +287,43 @@ function Mark({ number, onMark }: { number: number | undefined; onMark: (i: numb
   );
 }
 
+/**
+ * Syntax tokens for every line of a section, by line index. The old side (context and removed
+ * lines) and the new side (context and added lines) are each read in order, so a comment or
+ * string that spans lines is followed on both.
+ */
+export function sectionTokens(hunk: Hunk, lang: string | null): (Token[] | null)[] {
+  const out: (Token[] | null)[] = hunk.lines.map(() => null);
+  if (!lang) return out;
+  for (const side of [["ctx", "del"], ["ctx", "add"]]) {
+    const at = hunk.lines.flatMap((line, i) => (side.includes(line.kind) ? [i] : []));
+    tokenizeLines(at.map((i) => hunk.lines[i].text), lang).forEach((tokens, k) => {
+      // Context lines take the new side's reading, which is what the file looks like now.
+      out[at[k]] = tokens;
+    });
+  }
+  return out;
+}
+
+/** A line of code with its syntax colours; every token stays a text node. */
+function Code({ text, tokens }: { text: string; tokens: Token[] | null }) {
+  if (!text) return <> </>;
+  if (!tokens) return <>{text}</>;
+  return (
+    <>
+      {tokens.map((token, i) =>
+        token.kind ? (
+          <span key={i} className={`tok tok--${token.kind}`}>
+            {token.text}
+          </span>
+        ) : (
+          token.text
+        ),
+      )}
+    </>
+  );
+}
+
 function prefersReducedMotion(): boolean {
   return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
@@ -295,6 +338,7 @@ export const DiffView = memo(function DiffView({
   diff,
   hunks,
   label,
+  lang,
   layout,
   marks,
   focus,
@@ -305,6 +349,8 @@ export const DiffView = memo(function DiffView({
   diff: string;
   hunks: Hunk[];
   label: string;
+  /** The file's language for syntax colours (see languageOf); null shows plain text. */
+  lang: string | null;
   layout: DiffLayout;
   marks: Map<string, number>;
   focus: DiffFocus | null;
@@ -313,6 +359,7 @@ export const DiffView = memo(function DiffView({
   setClosed: Dispatch<SetStateAction<Set<number>>>;
 }) {
   const root = useRef<HTMLDivElement>(null);
+  const tokens = useMemo(() => hunks.map((hunk) => sectionTokens(hunk, lang)), [hunks, lang]);
   const toggle = (i: number) =>
     setClosed((prev) => {
       const next = new Set(prev);
@@ -376,7 +423,9 @@ export const DiffView = memo(function DiffView({
                             <td className="line__no">{line.oldNo ?? ""}</td>
                             <td className="line__no">{line.newNo ?? ""}</td>
                             <td className="line__sign">{SIGN[line.kind]}</td>
-                            <td className="line__text">{line.text || " "}</td>
+                            <td className="line__text">
+                              <Code text={line.text} tokens={tokens[h][n]} />
+                            </td>
                           </tr>
                         ))
                       : splitRows(hunk).map((row, r) => {
@@ -392,12 +441,14 @@ export const DiffView = memo(function DiffView({
                               </td>
                               <td className={`line__no cell--${left?.kind ?? "empty"}`}>{left?.oldNo ?? ""}</td>
                               <td className={`line__text cell--${left?.kind ?? "empty"}`} colSpan={meta ? 3 : 1}>
-                                {left ? left.text || " " : ""}
+                                {left && <Code text={left.text} tokens={meta ? null : tokens[h][row.left!]} />}
                               </td>
                               {!meta && (
                                 <>
                                   <td className={`line__no line__no--right cell--${right?.kind ?? "empty"}`}>{right?.newNo ?? ""}</td>
-                                  <td className={`line__text cell--${right?.kind ?? "empty"}`}>{right ? right.text || " " : ""}</td>
+                                  <td className={`line__text cell--${right?.kind ?? "empty"}`}>
+                                  {right && <Code text={right.text} tokens={tokens[h][row.right!]} />}
+                                </td>
                                 </>
                               )}
                             </tr>
@@ -428,11 +479,25 @@ function Pager({ position, total, onStep }: { position: number; total: number; o
           {position + 1} of {total}
         </span>
       )}
-      <button type="button" className="icon-button" onClick={() => onStep(-1)} aria-label="Previous file (k)" title="Previous file (k)">
-        <span className="chevron chevron--up" aria-hidden="true" />
+      <button
+        type="button"
+        className="icon-button"
+        onClick={() => onStep(-1)}
+        aria-label="Previous file"
+        aria-keyshortcuts="ArrowLeft"
+        title="Previous file (←)"
+      >
+        <span className="chevron chevron--left" aria-hidden="true" />
       </button>
-      <button type="button" className="icon-button" onClick={() => onStep(1)} aria-label="Next file (j)" title="Next file (j)">
-        <span className="chevron chevron--down" aria-hidden="true" />
+      <button
+        type="button"
+        className="icon-button"
+        onClick={() => onStep(1)}
+        aria-label="Next file"
+        aria-keyshortcuts="ArrowRight"
+        title="Next file (→)"
+      >
+        <span className="chevron chevron--right" aria-hidden="true" />
       </button>
     </span>
   );
@@ -449,7 +514,7 @@ function LayoutSwitch({
 }) {
   if (fixed) return <span className="diff-bar__note">{fixed}</span>;
   return (
-    <div className="text-switch" role="group" aria-label="Diff layout (s)">
+    <div className="segmented diff-bar__layout" role="group" aria-label="Diff layout (s)">
       <button type="button" aria-pressed={layout === "split"} onClick={() => onLayout("split")}>
         Side by side
       </button>
@@ -460,7 +525,7 @@ function LayoutSwitch({
   );
 }
 
-/** Keep the top of a newly opened file in view, so moving with j and k never lands mid-file. */
+/** Keep the top of a newly opened file in view, so moving between files never lands mid-file. */
 function useShowTop(ref: RefObject<HTMLElement | null>) {
   useEffect(() => {
     const top = ref.current?.getBoundingClientRect().top;
@@ -468,19 +533,103 @@ function useShowTop(ref: RefObject<HTMLElement | null>) {
   }, [ref]);
 }
 
-/** The path and what ScribeRun observed about the file, kept in view while its diff scrolls. */
+/**
+ * The file's name, then its full path and what ScribeRun observed about it, kept in view while
+ * the diff scrolls.
+ */
 function FileHead({ path, meta, pager }: { path: string; meta: ReactNode; pager: ReactNode }) {
   return (
     <header className="file__head">
       <div className="file__heading">
-        <h2 className="file__title">
-          <PathText path={path} />
+        <h2 className="file__title" title={path}>
+          {path.split("/").pop()}
         </h2>
-        <p className="file__meta">{meta}</p>
+        <p className="file__meta">
+          <span className="file__path">{path}</span>
+          {meta}
+        </p>
       </div>
       {pager}
     </header>
   );
+}
+
+const EXPLAIN_KEY = "scriberun:explanation";
+
+function storedExplainOpen(): boolean {
+  try {
+    return window.localStorage.getItem(EXPLAIN_KEY) !== "hidden";
+  } catch {
+    return true;
+  }
+}
+
+function storeExplainOpen(open: boolean) {
+  try {
+    window.localStorage.setItem(EXPLAIN_KEY, open ? "shown" : "hidden");
+  } catch {
+    // Remembering the choice is a convenience; without storage the explanation starts shown.
+  }
+}
+
+/** What a hidden explanation holds, so hiding it does not hide that it exists. */
+export function explainSummary(hasNote: boolean, changes: number, behaviors: number): string {
+  const parts = [
+    hasNote ? "What the file does, what changed and why" : null,
+    changes > 0 ? (changes === 1 ? "1 logic change" : `${changes} logic changes`) : null,
+    behaviors > 0 ? (behaviors === 1 ? "1 behavioral change" : `${behaviors} behavioral changes`) : null,
+  ].filter(Boolean);
+  return parts.join(" · ");
+}
+
+/** The one control that shows or hides the whole explanation of a file. */
+function ExplainBar({ open, onOpen, summary }: { open: boolean; onOpen: (open: boolean) => void; summary: string }) {
+  return (
+    <h3 className="explain-bar">
+      <button
+        type="button"
+        className="explain-bar__toggle"
+        aria-expanded={open}
+        aria-controls="file-explanation"
+        aria-keyshortcuts="e"
+        onClick={() => onOpen(!open)}
+      >
+        <span className="chevron" aria-hidden="true" />
+        <span className="file-section__title">Explanation</span>
+        {!open && summary && <span className="explain-bar__summary">{summary}</span>}
+        <span className="explain-bar__key" aria-hidden="true">
+          {open ? "Hide" : "Show"} <Kbd>e</Kbd>
+        </span>
+      </button>
+    </h3>
+  );
+}
+
+/**
+ * Whether the reader is well into the diff (its top more than half a screen above the window),
+ * so a way back to the explanation is worth offering.
+ */
+function useDeepInto(ref: RefObject<HTMLElement | null>): boolean {
+  const [deep, setDeep] = useState(false);
+  useEffect(() => {
+    let frame = 0;
+    const check = () => {
+      frame = 0;
+      const top = ref.current?.getBoundingClientRect().top;
+      setDeep(top !== undefined && top < -window.innerHeight / 2);
+    };
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(check);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+      cancelAnimationFrame(frame);
+    };
+  }, [ref]);
+  return deep;
 }
 
 function FileDetail({
@@ -488,25 +637,36 @@ function FileDetail({
   entry,
   index,
   observed,
-  items,
   pager,
   layout,
   onLayout,
   onOpen,
-  openChange,
+  explainOpen,
+  onExplainOpen,
+  earlier,
 }: {
   run: RunDetail;
   entry: FileEntry;
   index: ReportIndex;
   observed: Map<string, ChangedFile> | null;
-  items: NumberedItem[];
   pager: ReactNode;
   layout: DiffLayout;
   onLayout: (layout: DiffLayout) => void;
   onOpen: (path: string) => void;
-  openChange: string | null;
+  /** Whether the explanation is shown; the reader's choice, kept from file to file. */
+  explainOpen: boolean;
+  onExplainOpen: (open: boolean) => void;
+  /** For a file this run did not change: the earlier run of the session that captured a change. */
+  earlier: EarlierChange | undefined;
 }) {
   const { file, note } = entry;
+  const onLink = useLinkHandler();
+  const observedRun = run.state !== "unobserved";
+  const earlierLink = earlier && (
+    <a href={runHref(earlier.runId, "files", { file: entry.path })} onClick={onLink}>
+      {earlier.title}
+    </a>
+  );
   const article = useRef<HTMLElement>(null);
   useShowTop(article);
   const reason = file ? noDiffReason(file.content) : null;
@@ -529,6 +689,7 @@ function FileDetail({
     [changes, hunks, diffReady, file, reason, data, diffText],
   );
   // The first line of each located change carries its number in the diff's gutter.
+  const lines = useMemo(() => locations.map((location) => startLine(hunks, location)), [locations, hunks]);
   const marks = useMemo(() => {
     const out = new Map<string, number>();
     locations.forEach((location, i) => {
@@ -544,7 +705,8 @@ function FileDetail({
   }, [locations]);
 
   const [closed, setClosed] = useState<Set<number>>(new Set());
-  const [opened, setOpened] = useState<Set<number>>(new Set());
+  // Changes to behavior open on arrival; supporting and cosmetic ones stay one line.
+  const [opened, setOpened] = useState<Set<number>>(() => initiallyOpen(changes));
   const [active, setActive] = useState<number | null>(null);
   const [focus, setFocus] = useState<DiffFocus | null>(null);
   // Removed files are a wall of red that rarely needs reading line by line.
@@ -592,10 +754,28 @@ function FileDetail({
           ? "Shown inline: the window is too narrow for side by side"
           : null;
   const shownLayout: DiffLayout = fixedLayout ? "unified" : layout;
-  const hasExplanation = Boolean(note) || changes.length > 0 || items.length > 0;
+  const behaviors = useMemo(
+    () => behaviorsOf(run.report, index).filter((behavior) => behavior.paths.includes(entry.path)),
+    [run.report, index, entry.path],
+  );
+  const hasExplanation = Boolean(note) || changes.length > 0 || behaviors.length > 0;
+  const explainRef = useRef<HTMLElement>(null);
+  const diffRef = useRef<HTMLElement>(null);
+  const deep = useDeepInto(diffRef);
 
   const diffBody = !file ? (
-    <p className="file__note">ScribeRun did not observe a change to this file in this run, so there is no diff.</p>
+    <p className="file__note">
+      {!observedRun ? (
+        "ScribeRun did not observe this run, so there is no captured diff. The explanation comes from the agent's report only."
+      ) : earlier ? (
+        <>
+          This run did not change this file. Its captured diff is in an earlier run of this session
+          {earlier.state === "interrupted" ? ", which was interrupted" : ""}: {earlierLink}.
+        </>
+      ) : (
+        "The agent's report explains this file, but no change to it was captured in this run, so there is no diff."
+      )}
+    </p>
   ) : reason ? (
     <p className="file__note">{reason}</p>
   ) : error ? (
@@ -621,6 +801,7 @@ function FileDetail({
       diff={diffText}
       hunks={hunks}
       label={`Diff of ${entry.path}`}
+      lang={languageOf(entry.path)}
       layout={shownLayout}
       marks={marks}
       focus={focus}
@@ -639,41 +820,67 @@ function FileDetail({
         meta={
           file ? (
             <>
-              <span>{CHANGE_LABELS[file.change_type]}</span>
+              <span className={`file__change file__change--${file.change_type}`}>{CHANGE_LABELS[file.change_type]}</span>
               {file.content === "text" && <LineCounts additions={file.additions} deletions={file.deletions} />}
               {file.diff_truncated && <span className="text-warn">Diff truncated</span>}
             </>
+          ) : observedRun ? (
+            <span className="file__change file__change--none">Not changed in this run</span>
           ) : (
-            <span>No change observed</span>
+            <span className="file__change file__change--none">Explained in the report, not observed</span>
           )
         }
       />
 
       {hasExplanation ? (
-        <FileExplain
-          path={entry.path}
-          file={file}
-          index={index}
-          observed={observed}
-          items={items}
-          changes={changes}
-          locations={locations}
-          active={active}
-          opened={opened}
-          onToggle={toggle}
-          onShow={showInDiff}
-          onOpen={onOpen}
-        />
+        <section className="file__explain" aria-label="Explanation" ref={explainRef}>
+          <ExplainBar open={explainOpen} onOpen={onExplainOpen} summary={explainSummary(note !== null, changes.length, behaviors.length)} />
+          {explainOpen && (
+            <FileExplain
+              id="file-explanation"
+              runId={run.run_id}
+              path={entry.path}
+              file={file}
+              index={index}
+              observed={observed}
+              changes={changes}
+              behaviors={behaviors}
+              locations={locations}
+              lines={lines}
+              active={active}
+              opened={opened}
+              onToggle={toggle}
+              onAll={(all) => setOpened(all ? new Set(changes.map((_, i) => i)) : new Set())}
+              onShow={showInDiff}
+              onOpen={onOpen}
+            />
+          )}
+        </section>
       ) : (
-        run.report && <p className="file__note">The agent's report does not explain this file.</p>
+        run.report && <NoExplanation reason="The agent's report does not explain this file." />
       )}
 
-      <Comparisons run={run} path={entry.path} index={index} openChange={openChange} />
+      {deep && (
+        <button
+          type="button"
+          className="back-to"
+          onClick={() => {
+            const target = hasExplanation ? explainRef.current : article.current;
+            target?.scrollIntoView({ block: "start", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+            // Focus follows for keyboard users; no ring is drawn after a pointer click (where supported).
+            target?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
+          }}
+        >
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+            <path d="M8 13V4M4 7.5 8 3.5l4 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          {hasExplanation ? "Back to explanation" : "Back to top of file"}
+        </button>
+      )}
 
-      <section className="file__diff" aria-label="Observed diff">
+      <section className="file__diff" aria-label="Observed diff" ref={diffRef}>
         <div className="diff-bar">
-          <h3 className="diff-bar__title">Diff</h3>
-          <ObservedMark />
+          <h3 className="file-section__title diff-bar__title">Code diff</h3>
           {diffReady && showRemoved && (
             <span className="diff-bar__tools">
               {hunks.length > 1 && (
@@ -689,6 +896,11 @@ function FileDetail({
             </span>
           )}
         </div>
+        {file?.diff_truncated && diffReady && (
+          <p className="file__note file__note--warn">
+            The diff was cut at ScribeRun's size limit, so the end of this change is not shown.
+          </p>
+        )}
         {diffBody}
       </section>
     </article>
@@ -711,7 +923,6 @@ function ContextDetail({
 }) {
   const article = useRef<HTMLElement>(null);
   useShowTop(article);
-  const users = index.linkedFrom.get(context.path) ?? [];
   return (
     <article className="file" aria-label={`Context file ${context.path}`} ref={article}>
       <FileHead
@@ -719,35 +930,7 @@ function ContextDetail({
         pager={pager}
         meta={<span>{observed ? "Not changed in this run" : "Read for context"}</span>}
       />
-      <section className="explain" aria-label="Agent's explanation of this file">
-        <h3 className="explain__title">The agent's explanation</h3>
-        <p className="explain__role">{context.role}</p>
-        <p className="explain__why">
-          <span className="explain__label">Why it matters here</span> {context.relevance}
-        </p>
-        {users.length > 0 && (
-          <section className="works" aria-label="Works with">
-            <h4 className="explain__label">Changed files that use it</h4>
-            <ul className="works__list">
-              {users.map((user) => (
-                <li key={user.path}>
-                  <button type="button" className="works__item" onClick={() => onOpen(user.path)}>
-                    <span className="works__path">
-                      <PathText path={user.path} />
-                    </span>
-                    <span className="works__how">{user.how}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-        <p className="explain__hint">
-          {observed ? "ScribeRun saw no change to this file, so there is no diff. " : ""}
-          The description reflects what Claude read during the task. ScribeRun keeps no copy of the file, and it may
-          have changed since.
-        </p>
-      </section>
+      <ContextExplain context={context} index={index} observed={observed} onOpen={onOpen} />
     </article>
   );
 }
@@ -757,6 +940,76 @@ function ContextDetail({
 // -------------------------------------------------------------------------------------------------
 
 type Arrange = "groups" | "folders";
+
+/**
+ * Whether the left and right arrows can move between files: not while they scroll a diff
+ * section or move a slider, and not while the Details panel is open.
+ */
+function arrowsFree(event: KeyboardEvent): boolean {
+  if (document.body.classList.contains("has-panel")) return false;
+  const target = event.target instanceof Element ? event.target : null;
+  return !target?.closest(".hunk__body, pre, [role='separator'], [role='slider'], [role='tablist'], [role='radiogroup']");
+}
+
+/** What "changed in this run" means, behind an info button rather than repeated on every page. */
+function AboutChanges() {
+  return (
+    <InfoTip label="About these changes">
+      Each file is compared with the repository as it was when this run's prompt was submitted, so
+      earlier uncommitted work is not counted. Edits made by you or other tools during the run are
+      included: ScribeRun records what changed, not who changed it.
+    </InfoTip>
+  );
+}
+
+/** Where the functional groups come from, and what they do not promise. */
+function AboutGroups() {
+  return (
+    <InfoTip label="About these groups">
+      The agent names a function for each file it explains (for example API or Tests) in its report;
+      ScribeRun does not check them. Files it did not group are listed under {UNGROUPED}, so every
+      changed file is in both views.
+    </InfoTip>
+  );
+}
+
+/** A secondary list in the explorer, closed until asked for or until it holds the open file. */
+function FoldGroup({
+  label,
+  hint,
+  count,
+  holdsSelection,
+  forceOpen,
+  children,
+}: {
+  label: string;
+  hint: string;
+  count: number;
+  holdsSelection: boolean;
+  forceOpen: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(holdsSelection);
+  useEffect(() => {
+    if (holdsSelection) setOpen(true);
+  }, [holdsSelection]);
+  const shown = open || forceOpen;
+  return (
+    <section className="group group--fold" aria-label={label}>
+      <button type="button" className="group__toggle" aria-expanded={shown} onClick={() => setOpen(!shown)} title={hint}>
+        <span className="chevron" aria-hidden="true" />
+        <span className="group__label">{label}</span>
+        <span className="group__count">{count}</span>
+      </button>
+      {shown && (
+        <>
+          <p className="group__hint">{hint}</p>
+          <ul className="tree">{children}</ul>
+        </>
+      )}
+    </section>
+  );
+}
 
 function emptyMessage(run: RunDetail): string {
   if (run.state === "unobserved") return "ScribeRun did not observe this run, so there are no file changes to show.";
@@ -775,7 +1028,7 @@ function legacyPath(route: Route, index: ReportIndex, observed: Map<string, Chan
   return paths.find((path) => observed?.has(path)) ?? paths[0];
 }
 
-export function Changes({
+export function Files({
   run,
   list,
   error,
@@ -797,10 +1050,15 @@ export function Changes({
   const [arrangeChoice, setArrange] = useState<Arrange | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [layout, setLayoutState] = useState<DiffLayout>(storedLayout);
+  const [explainOpen, setExplainOpenState] = useState(storedExplainOpen);
   const filterRef = useRef<HTMLInputElement>(null);
   const setLayout = (next: DiffLayout) => {
     setLayoutState(next);
     storeLayout(next);
+  };
+  const setExplainOpen = (open: boolean) => {
+    setExplainOpenState(open);
+    storeExplainOpen(open);
   };
   const narrow = useMediaQuery("(max-width: 1080px)");
 
@@ -810,63 +1068,61 @@ export function Changes({
     [list, observedRun],
   );
   // A report-only run has no observed files, so the files its report names are listed instead.
-  const entries = useMemo(
+  const allEntries = useMemo(
     () => fileEntries(list?.files ?? [], report, observedRun ? [] : reportedPaths(report)),
     [list, report, observedRun],
   );
+  // The explorer, its count and j/k cover only what this run changed; files the report explains
+  // without a captured change in this run are kept apart.
+  const entries = useMemo(() => (observedRun ? allEntries.filter((entry) => entry.file) : allEntries), [allEntries, observedRun]);
+  const reportOnly = useMemo(() => (observedRun ? allEntries.filter((entry) => !entry.file) : []), [allEntries, observedRun]);
+  const reportOnlyKey = reportOnly.map((entry) => entry.path).join("\n");
+  const earlier = usePolling(
+    (signal) => findEarlierChanges(run, list ? reportOnly.map((entry) => entry.path) : [], signal),
+    `earlier:${run.run_id}:${list ? reportOnlyKey : "loading"}`,
+    false,
+  ).data;
 
-  // Review priorities, numbered exactly as on the overview, and the files they point at.
-  const itemsByPath = useMemo(() => {
-    const out = new Map<string, NumberedItem[]>();
-    reviewPriorities(report, list?.files ?? []).forEach((item, i) => {
-      out.set(item.path, [...(out.get(item.path) ?? []), { n: i + 1, item }]);
-    });
-    return out;
-  }, [report, list]);
   const entryFor = (path: string): FileEntry =>
-    entries.find((entry) => entry.path === path) ?? {
+    allEntries.find((entry) => entry.path === path) ?? {
       path,
       file: observed?.get(path) ?? null,
       note: index.noteByPath.get(path) ?? null,
     };
   const needle = filter.trim().toLowerCase();
   const matches = (path: string) => !needle || path.toLowerCase().includes(needle);
-  const isContextOnly = (path: string) => contexts.some((c) => c.path === path) && !entries.some((e) => e.path === path);
-  // Lists of a few dozen paths: cheap enough to derive on every render.
-  const reviewEntries = [...itemsByPath.keys()].filter((path) => matches(path) && !isContextOnly(path)).map(entryFor);
-  const inReview = new Set(reviewEntries.map((e) => e.path));
-
+  const isContextOnly = (path: string) => contexts.some((c) => c.path === path) && !allEntries.some((e) => e.path === path);
   const grouped = hasGroups(entries);
-  const arrange: Arrange = grouped ? (arrangeChoice ?? "groups") : "folders";
+  // The folder tree is what ScribeRun observed; the agent's groups are an alternative view.
+  const arrange: Arrange = grouped ? (arrangeChoice ?? "folders") : "folders";
 
   // Files in the order they are displayed, after filtering; context files come last.
   const shownEntries = entries.filter((entry) => matches(entry.path));
-  const shownContexts = contexts.filter((context) => !entries.some((e) => e.path === context.path) && matches(context.path));
-  // Grouped, a file to review first is listed only there; as folders, the tree stays whole.
-  const groups = groupEntries(shownEntries.filter((entry) => !inReview.has(entry.path)));
+  const shownContexts = contexts.filter((context) => !allEntries.some((e) => e.path === context.path) && matches(context.path));
+  const shownReportOnly = reportOnly.filter((entry) => matches(entry.path));
+  const groups = groupEntries(shownEntries);
   const tree = buildTree(shownEntries);
   const rest = arrange === "groups" ? groups.flatMap((group) => group.entries) : flattenTree(tree);
-  const orderedPaths = [
-    ...new Set([...[...reviewEntries, ...rest].map((e) => e.path), ...shownContexts.map((c) => c.path)]),
-  ];
+  // The pager and the arrow keys step through the files this run changed.
+  const orderedPaths = [...new Set(rest.map((e) => e.path))];
 
-  const selectFile = (path: string) => navigate(runHref(run.run_id, "changes", { file: path }), { replace: true });
+  const selectFile = (path: string) => navigate(runHref(run.run_id, "files", { file: path }), { replace: true });
 
-  // A file is always selected when there is one: the requested file, else the first file to
-  // review, else the first one in display order that has a diff (not a sensitive or binary
-  // file), else the first. A path the report points at can be opened even when ScribeRun saw no
-  // change to it; the pane says so.
+  // A file is always selected when there is one: the requested file, else the first one in
+  // display order that changes behavior (by the agent's account) and has a diff, else the first
+  // with a diff (not a sensitive or binary file), else the first. A path the report points at can
+  // be opened even when ScribeRun saw no change to it; the pane says so.
   const requested = route.params.file ?? legacyPath(route, index, observed);
   const requestedContext = requested && isContextOnly(requested) ? contexts.find((c) => c.path === requested) : undefined;
-  const firstReview = [...itemsByPath.keys()].find((path) => observed?.has(path) || index.noteByPath.has(path));
   const allOrdered = arrange === "groups" ? groupEntries(entries).flatMap((g) => g.entries) : flattenTree(buildTree(entries));
   const currentEntry: FileEntry | null = requestedContext
     ? null
     : requested
       ? entryFor(requested)
-      : firstReview
-        ? entryFor(firstReview)
-        : (allOrdered.find((entry) => entry.file?.has_diff) ?? allOrdered[0] ?? null);
+      : (allOrdered.find((entry) => entry.file?.has_diff && entry.note?.significance === "behavior") ??
+        allOrdered.find((entry) => entry.file?.has_diff) ??
+        allOrdered[0] ??
+        null);
   const currentPath = requestedContext?.path ?? currentEntry?.path ?? null;
 
   const step = (delta: number) => {
@@ -874,16 +1130,18 @@ export function Changes({
     const next = orderedPaths[at + delta];
     if (next) selectFile(next);
   };
-  const nextReview = () => {
-    const paths = reviewEntries.map((e) => e.path);
-    if (paths.length === 0) return;
-    const at = paths.indexOf(currentPath ?? "");
-    selectFile(paths[(at + 1) % paths.length]);
-  };
   useHotkeys({
-    j: () => step(1),
-    k: () => step(-1),
-    r: nextReview,
+    ArrowRight: (event) => {
+      if (!arrowsFree(event)) return;
+      event.preventDefault();
+      step(1);
+    },
+    ArrowLeft: (event) => {
+      if (!arrowsFree(event)) return;
+      event.preventDefault();
+      step(-1);
+    },
+    e: () => setExplainOpen(!explainOpen),
     s: () => setLayout(layout === "split" ? "unified" : "split"),
     "/": (event) => {
       event.preventDefault();
@@ -902,8 +1160,8 @@ export function Changes({
   const baseline = run.baseline;
   const loading = observedRun && !list;
   const pager = <Pager position={orderedPaths.indexOf(currentPath ?? "")} total={orderedPaths.length} onStep={step} />;
-  const shownCount = new Set([...shownEntries.map((e) => e.path), ...reviewEntries.map((e) => e.path)]).size + shownContexts.length;
-  const totalCount = entries.length + contexts.filter((c) => !entries.some((e) => e.path === c.path)).length;
+  const shownCount = shownEntries.length + shownReportOnly.length + shownContexts.length;
+  const totalCount = allEntries.length + contexts.filter((c) => !allEntries.some((e) => e.path === c.path)).length;
 
   const explorer = (
     <nav className="files" aria-label="Changed files">
@@ -928,66 +1186,61 @@ export function Changes({
             <Kbd>/</Kbd>
           </span>
         </div>
-        {(needle || list?.truncated || grouped) && (
-          <p className="files__status">
-            <span>
-              {needle
-                ? `${shownCount} of ${totalCount} ${totalCount === 1 ? "file matches" : "files match"}`
-                : list?.truncated
-                  ? `Listing ${files.length} of ${list.total_changed} changed files`
-                  : null}
-            </span>
-            {grouped && (
-              <button
-                type="button"
-                className="text-button"
-                onClick={() => setArrange(arrange === "groups" ? "folders" : "groups")}
-              >
-                {arrange === "groups" ? "Show as folders" : "Show by group"}
+        {grouped && (
+          <div className="files__arrange">
+            <div className="segmented" role="group" aria-label="Arrange files">
+              <button type="button" aria-pressed={arrange === "folders"} onClick={() => setArrange("folders")}>
+                Folders
               </button>
-            )}
+              <button type="button" aria-pressed={arrange === "groups"} onClick={() => setArrange("groups")}>
+                By function
+              </button>
+            </div>
+            <AboutGroups />
+          </div>
+        )}
+        {(needle || list?.truncated) && (
+          <p className="files__status">
+            {needle
+              ? `${shownCount} of ${totalCount} ${totalCount === 1 ? "file matches" : "files match"}`
+              : `Listing ${files.length} of ${list!.total_changed} changed files`}
           </p>
         )}
       </div>
 
       <div className="files__body">
         {shownCount === 0 ? (
-          <p className="files__empty">{entries.length === 0 ? "No files." : "No file matches the filter."}</p>
+          <p className="files__empty">{totalCount === 0 ? "No files." : "No file matches the filter."}</p>
         ) : (
           <>
-            {reviewEntries.length > 0 && (
-              <section className="group group--review" aria-label="Review first">
-                <p className="group__name" title="What the agent asked to review first, numbered as on the overview (r)">
-                  Review first
-                </p>
-                <ul className="tree">
-                  {reviewEntries.map((entry) => (
-                    <FileRow
-                      key={entry.path}
-                      entry={entry}
-                      selected={entry.path === currentPath}
-                      showDir
-                      rank={itemsByPath.get(entry.path)![0]}
-                      onSelect={selectFile}
-                    />
-                  ))}
-                </ul>
-              </section>
-            )}
             {arrange === "groups" ? (
               groups.map((group) => (
                 <section key={group.name} className="group" aria-label={group.name}>
-                  <p className="group__name">{group.name}</p>
+                  <p className="group__name">
+                    {group.name} <span className="group__count">{group.entries.length}</span>
+                  </p>
                   <ul className="tree">
                     {group.entries.map((entry) => (
-                      <FileRow key={entry.path} entry={entry} selected={entry.path === currentPath} showDir onSelect={selectFile} />
+                      <FileRow
+                        key={entry.path}
+                        entry={entry}
+                        selected={entry.path === currentPath}
+                        showDir
+                        onSelect={selectFile}
+                        noneLabel={observedRun ? NOT_CHANGED : NOT_OBSERVED}
+                      />
                     ))}
                   </ul>
                 </section>
               ))
             ) : (
-              <section className="group" aria-label="All files">
-                {reviewEntries.length > 0 && <p className="group__name">All files</p>}
+              <section className="group" aria-label={observedRun ? "Changed in this run" : "Explained in the report"}>
+                {observedRun && shownEntries.length > 0 && (
+                  <p className="group__name group__name--main">
+                    Changed in this run <span className="group__count">{entries.length}</span>
+                    <AboutChanges />
+                  </p>
+                )}
                 <ul className="tree">
                   <TreeLevel
                     node={tree}
@@ -996,33 +1249,48 @@ export function Changes({
                     selected={currentPath}
                     index={index}
                     onSelect={selectFile}
+                    noneLabel={observedRun ? NOT_CHANGED : NOT_OBSERVED}
                   />
                 </ul>
               </section>
             )}
+            {shownReportOnly.length > 0 && (
+              <FoldGroup
+                label="Not changed in this run"
+                hint="Explained in the report, but no change to them was captured in this run (for example, work done before an interruption)."
+                count={shownReportOnly.length}
+                holdsSelection={shownReportOnly.some((entry) => entry.path === currentPath)}
+                forceOpen={Boolean(needle)}
+              >
+                {shownReportOnly.map((entry) => (
+                  <FileRow key={entry.path} entry={entry} selected={entry.path === currentPath} showDir onSelect={selectFile} />
+                ))}
+              </FoldGroup>
+            )}
             {shownContexts.length > 0 && (
-              <section className="group" aria-label="Read but not changed">
-                <p className="group__name" title="Unchanged files the agent read that help explain the change">
-                  Read but not changed
-                </p>
-                <ul className="tree">
-                  {shownContexts.map((context) => (
-                    <SelectableRow
-                      key={context.path}
-                      path={context.path}
-                      selected={context.path === currentPath}
-                      onSelect={selectFile}
-                      className="tree__file--context"
-                    >
-                      <span className="file-status file-status--none" aria-hidden="true">
-                        ·
-                      </span>{" "}
-                      <span className="tree__name">{context.path.split("/").pop()}</span>{" "}
-                      {parentName(context.path) && <span className="tree__dir-hint">{parentName(context.path)}</span>}
-                    </SelectableRow>
-                  ))}
-                </ul>
-              </section>
+              <FoldGroup
+                label="Read for context"
+                hint="Unchanged files the agent read that help explain the change."
+                count={shownContexts.length}
+                holdsSelection={shownContexts.some((context) => context.path === currentPath)}
+                forceOpen={Boolean(needle)}
+              >
+                {shownContexts.map((context) => (
+                  <SelectableRow
+                    key={context.path}
+                    path={context.path}
+                    selected={context.path === currentPath}
+                    onSelect={selectFile}
+                    className="tree__file--context"
+                  >
+                    <span className="file-status file-status--none" aria-hidden="true">
+                      ·
+                    </span>{" "}
+                    <span className="tree__name">{context.path.split("/").pop()}</span>{" "}
+                    {parentName(context.path) && <span className="tree__dir-hint">{parentName(context.path)}</span>}
+                  </SelectableRow>
+                ))}
+              </FoldGroup>
             )}
           </>
         )}
@@ -1031,7 +1299,7 @@ export function Changes({
   );
 
   return (
-    <div className="changes-view">
+    <div className="files-view">
       {baseline && baseline.status !== "complete" && (
         <Notice tone="info">
           {baseline.status === "unavailable"
@@ -1051,9 +1319,9 @@ export function Changes({
         </p>
       )}
 
-      {!loading && entries.length === 0 && contexts.length === 0 && <p className="muted">{emptyMessage(run)}</p>}
+      {!loading && allEntries.length === 0 && contexts.length === 0 && <p className="muted">{emptyMessage(run)}</p>}
 
-      {!loading && (entries.length > 0 || contexts.length > 0) && (
+      {!loading && (allEntries.length > 0 || contexts.length > 0) && (
         <>
           {sidebar && !narrow ? createPortal(explorer, sidebar) : <div className="files-inline">{explorer}</div>}
           {requestedContext ? (
@@ -1065,23 +1333,18 @@ export function Changes({
               entry={currentEntry}
               index={index}
               observed={observed}
-              items={itemsByPath.get(currentEntry.path) ?? []}
               pager={pager}
               layout={layout}
               onLayout={setLayout}
               onOpen={selectFile}
-              openChange={route.params.change ?? null}
+              explainOpen={explainOpen}
+              onExplainOpen={setExplainOpen}
+              earlier={currentEntry.file ? undefined : earlier?.get(currentEntry.path)}
             />
           ) : (
             <p className="file__note">{emptyMessage(run)}</p>
           )}
         </>
-      )}
-      {files.length > 0 && (
-        <p className="view__foot">
-          Changes are compared with the repository as it was when the prompt was submitted. Edits made by you or other
-          processes during the run appear too; ScribeRun does not attribute authorship.
-        </p>
       )}
     </div>
   );

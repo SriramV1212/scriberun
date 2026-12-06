@@ -1,8 +1,8 @@
 """Development-only token metrics, read from a local Claude Code transcript.
 
-Only numbers leave this module: token counts, message counts, model names and the *size* of the
-``record_run`` call. Conversation content is parsed in memory to reach those numbers and is never
-returned, stored or logged.
+Only numbers leave this module: token counts, message counts, model names, the *size* of the
+``record_run`` call and the *size* of what ``get_run_changes`` returned. Conversation content is
+parsed in memory to reach those numbers and is never returned, stored or logged.
 
 Facts this relies on (verified against real transcripts, Claude Code 2.1.x):
 
@@ -34,6 +34,7 @@ TIME_BUDGET_SECONDS = 4.0
 # is an estimate and is always reported as one.
 CHARS_PER_TOKEN = 4
 RECORD_RUN = "record_run"
+GET_RUN_CHANGES = "get_run_changes"
 SUBAGENT_TOOLS = frozenset({"Agent", "Task"})
 
 # Notes explain why a measurement may be incomplete. The set is closed: the API validates it.
@@ -54,6 +55,7 @@ class _Message:
     model: str | None
     record_blocks: set[str] = field(default_factory=set)
     record_chars: int = 0
+    lookup_blocks: set[str] = field(default_factory=set)
     subagent: bool = False
 
 
@@ -87,6 +89,22 @@ class _Parsed:
     messages: dict[str, _Message] = field(default_factory=dict)
     events: list[_Event] = field(default_factory=list)
     notes: set[str] = field(default_factory=set)
+    # Characters returned to Claude by each get_run_changes call, by tool_use id.
+    lookup_ids: set[str] = field(default_factory=set)
+    result_chars: dict[str, int] = field(default_factory=dict)
+
+
+def _result_chars(block: dict[str, Any]) -> int:
+    content = block.get("content")
+    if isinstance(content, str):
+        return len(content)
+    if isinstance(content, list):
+        return sum(
+            len(b["text"])
+            for b in content
+            if isinstance(b, dict) and isinstance(b.get("text"), str)
+        )
+    return 0
 
 
 def _ingest(parsed: _Parsed, line: dict[str, Any]) -> None:
@@ -100,6 +118,13 @@ def _ingest(parsed: _Parsed, line: dict[str, Any]) -> None:
                 starts_prompt=_starts_prompt(line),
             )
         )
+        content = (line.get("message") or {}).get("content")
+        for block in content if isinstance(content, list) else []:
+            if not isinstance(block, dict) or block.get("type") != "tool_result":
+                continue
+            block_id = block.get("tool_use_id")
+            if isinstance(block_id, str) and block_id in parsed.lookup_ids:
+                parsed.result_chars[block_id] = _result_chars(block)
         return
     message = line.get("message")
     if kind != "assistant" or not isinstance(message, dict):
@@ -136,6 +161,9 @@ def _ingest(parsed: _Parsed, line: dict[str, Any]) -> None:
         if RECORD_RUN in name and block_id not in entry.record_blocks:
             entry.record_blocks.add(block_id)
             entry.record_chars += len(json.dumps(block.get("input"), separators=(",", ":")))
+        if GET_RUN_CHANGES in name:
+            entry.lookup_blocks.add(block_id)
+            parsed.lookup_ids.add(block_id)
 
 
 def _parse(lines: Iterable[bytes | str], deadline: float, byte_budget: int) -> _Parsed:
@@ -190,6 +218,7 @@ def _aggregate(parsed: _Parsed, ids: list[str]) -> dict[str, Any]:
     tokens = {"input": 0, "output": 0, "cache_creation": 0, "cache_read": 0}
     models: list[str] = []
     calls = chars = message_output = 0
+    lookup_calls = lookup_chars = 0
     for message_id in ids:
         message = parsed.messages[message_id]
         for key in tokens:
@@ -202,6 +231,8 @@ def _aggregate(parsed: _Parsed, ids: list[str]) -> dict[str, Any]:
             calls += len(message.record_blocks)
             chars += message.record_chars
             message_output += message.usage["output"]
+        lookup_calls += len(message.lookup_blocks)
+        lookup_chars += sum(parsed.result_chars.get(b, 0) for b in message.lookup_blocks)
     report = None
     if calls:
         report = {
@@ -212,6 +243,15 @@ def _aggregate(parsed: _Parsed, ids: list[str]) -> dict[str, Any]:
             # Exact, but an upper bound: the message may also contain thinking or text.
             "message_output_tokens": message_output,
         }
+    lookups = None
+    if lookup_calls:
+        lookups = {
+            "calls": lookup_calls,
+            "result_chars": lookup_chars,
+            # What the answers added to the context, estimated from their size. They are read
+            # once and then re-read from the prompt cache on every later turn.
+            "estimated_tokens": round(lookup_chars / CHARS_PER_TOKEN),
+        }
     notes = sorted(parsed.notes)
     return {
         "measured_at": datetime.now(UTC).isoformat(timespec="milliseconds"),
@@ -221,6 +261,7 @@ def _aggregate(parsed: _Parsed, ids: list[str]) -> dict[str, Any]:
         "model_turns": len(ids),
         "models": models[:5],
         "report": report,
+        "lookups": lookups,
     }
 
 
@@ -233,6 +274,7 @@ def _unavailable(note: str) -> dict[str, Any]:
         "model_turns": 0,
         "models": [],
         "report": None,
+        "lookups": None,
     }
 
 
@@ -285,12 +327,14 @@ def main(argv: list[str]) -> int:
     columns = ("#", "turns", "fresh_in", "cache_new", "cache_read", "output")
     print(
         " ".join(f"{c:>{w}}" for c, w in zip(columns, (3, 6, 9, 10, 11, 8), strict=True)),
-        " report(est/upper)",
+        " report(est/upper)  lookups(calls/est)",
     )
     for row in rows:
         t = row["tokens"]
         rep = row["report"]
         extra = f"{rep['estimated_tokens']:,}/{rep['message_output_tokens']:,}" if rep else "-"
+        look = row["lookups"]
+        extra += f"  {look['calls']}/{look['estimated_tokens']:,}" if look else "  -"
         cells = (row["index"], row["model_turns"], t["input"], t["cache_creation"])
         cells += (t["cache_read"], t["output"])
         widths = (3, 6, 9, 10, 11, 8)

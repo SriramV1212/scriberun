@@ -1,21 +1,21 @@
 import { describe, expect, it } from "vitest";
 import {
-  alignSteps,
-  changesForPath,
+  behaviorsOf,
+  requiredActions,
+  summaryPoints,
+  comparisonsOf,
+  explanationCoverage,
   explainedChanges,
   fileEntries,
   fileLinks,
   folderNote,
   groupEntries,
+  impactsOf,
   indexReport,
-  interactionsIn,
   nodesForChange,
   observedChecks,
-  participants,
   pathsForChange,
   reportedPaths,
-  reviewPriorities,
-  unattachedChanges,
   UNGROUPED,
 } from "./report";
 import { changeOf, event, file, logicOf, nodeOf, noteOf, reportOf } from "./test-fixtures";
@@ -29,33 +29,6 @@ const node = (id: string, paths: string[], extra: Partial<ReportNode> = {}): Rep
 const change = (id: string, nodeIds: string[], extra: Partial<BehaviorChange> = {}): BehaviorChange =>
   changeOf(id, { node_ids: nodeIds, ...extra });
 
-describe("alignSteps", () => {
-  it("pairs steps that are worded the same and leaves the rest unpaired", () => {
-    const marks = alignSteps(["open file", "parse", "return raw"], ["open file", "validate", "parse", "return clean"]);
-    expect(marks.before.map((s) => s.pair)).toEqual([0, 2, null]);
-    expect(marks.after.map((s) => s.pair)).toEqual([0, null, 1, null]);
-  });
-
-  it("ignores case, spacing and a trailing full stop when comparing", () => {
-    const marks = alignSteps(["Check  the name."], ["check the name"]);
-    expect(marks.before[0].pair).toBe(0);
-    expect(marks.after[0].text).toBe("check the name"); // the original wording is kept for display
-  });
-
-  it("never pairs a step twice or out of order", () => {
-    const marks = alignSteps(["a", "b"], ["b", "a", "b"]);
-    const pairs = marks.before.map((s) => s.pair).filter((p) => p !== null);
-    expect(new Set(pairs).size).toBe(pairs.length);
-    expect([...pairs].sort()).toEqual(pairs);
-  });
-
-  it("copes with an empty side (unknown before behavior)", () => {
-    const marks = alignSteps([], ["new step"]);
-    expect(marks.before).toEqual([]);
-    expect(marks.after).toEqual([{ text: "new step", pair: null }]);
-  });
-});
-
 describe("report index", () => {
   const report = reportOf(ID, {
     nodes: [node("greet", ["greeter.py"]), node("cli", ["cli.py", "greeter.py"], { parent_id: "greet" })],
@@ -66,9 +39,7 @@ describe("report index", () => {
 
   it("finds the components in a file and the behavior they implement", () => {
     expect(index.nodesByPath.get("greeter.py")?.map((n) => n.id)).toEqual(["greet", "cli"]);
-    expect(changesForPath(index, "greeter.py").map((c) => c.id)).toEqual(["change-1", "change-2"]);
-    expect(changesForPath(index, "cli.py").map((c) => c.id)).toEqual(["change-2"]);
-    expect(changesForPath(index, "unknown.py")).toEqual([]);
+    expect(index.changesByNode.get("greet")?.map((c) => c.id)).toEqual(["change-1", "change-2"]);
   });
 
   it("lists the files behind a behavior change without duplicates", () => {
@@ -82,60 +53,56 @@ describe("report index", () => {
     });
     const idx = indexReport(listed);
     expect(pathsForChange(idx, listed.behavior_changes[0])).toEqual(["api.py", "greeter.py"]);
-    expect(changesForPath(idx, "api.py").map((c) => c.id)).toEqual(["change-1"]);
-    expect(changesForPath(idx, "greeter.py").map((c) => c.id)).toEqual(["change-1"]); // once, not twice
+    expect(idx.changesByPath.get("api.py")?.map((c) => c.id)).toEqual(["change-1"]);
     expect(idx.changesById.get("change-1")).toBe(listed.behavior_changes[0]);
   });
 
   it("is empty, not an error, when there is no report", () => {
     const empty = indexReport(null);
     expect(empty.noteByPath.size).toBe(0);
-    expect(changesForPath(empty, "a.py")).toEqual([]);
+    expect(empty.changesByPath.size).toBe(0);
   });
 });
 
-describe("reviewPriorities", () => {
-  const files = [file("small.py", { additions: 1, deletions: 0 }), file("big.py", { additions: 40, deletions: 9 })];
-  const item = (title: string, path: string, high = false) => ({ title, why: "w", check: "c", path, symbol: null, high });
+describe("comparisons from report schema 3 operations", () => {
+  const operation = {
+    id: "op-1",
+    title: "Process a payment event",
+    summary: "Each event is applied at most once.",
+    why: "Redelivery charged twice.",
+    trigger: null,
+    before: ["applies every event"],
+    after: ["skips seen events"],
+    flow: [{ source: "consumer", target: "repo", action: "records the id", phase: "after" as const }],
+    node_ids: [],
+    paths: ["app/consumer.py"],
+    uncertainties: [],
+  };
+  const brief = { ...operation, id: "op-2", title: "Clean up", before: [], after: [], flow: [], paths: ["app/job.py"] };
 
-  it("puts high items first and keeps the agent's order otherwise", () => {
-    const report = reportOf(ID, {
-      review_guide: {
-        items: [item("first", "small.py"), item("risky", "big.py", true), item("second", "docs.md")],
-        start_here: [{ path: "ignored.py", symbol: null, why: "older form", priority: "high" }],
-        next_actions: [],
-      },
+  it("turns detailed operations into comparisons attached to their files", () => {
+    const report = reportOf(ID, { operations: [operation, brief] });
+    const index = indexReport(report);
+    const [change] = comparisonsOf(report);
+    expect(change).toMatchObject({
+      id: "op-1",
+      description: "Each event is applied at most once. Redelivery charged twice.",
+      before_steps: ["applies every event"],
+      after_steps: ["skips seen events"],
+      interactions: operation.flow,
     });
-    const list = reviewPriorities(report, files);
-    expect(list.map((p) => p.title)).toEqual(["risky", "first", "second"]);
-    expect(list[0].file?.additions).toBe(40);
-    expect(list[2].file).toBeNull(); // named by the agent, no change observed
+    expect(index.changesByPath.get("app/consumer.py")?.map((c) => c.id)).toEqual(["op-1"]);
+    expect(index.changesByNode.get("repo")?.map((c) => c.id)).toEqual(["op-1"]);
   });
 
-  it("reads an older guide, using its reason as the title and dropping the low level", () => {
-    const report = reportOf(ID, {
-      review_guide: {
-        items: [],
-        start_here: [
-          { path: "small.py", symbol: null, why: "medium one", priority: "medium" },
-          { path: "docs.md", symbol: null, why: "low one", priority: "low" },
-          { path: "big.py", symbol: "main", why: "the core", priority: "high" },
-        ],
-        next_actions: [],
-      },
-    });
-    const list = reviewPriorities(report, files);
-    expect(list.map((p) => [p.title, p.high])).toEqual([
-      ["the core", true],
-      ["medium one", false],
-      ["low one", false],
-    ]);
-    expect(list[0].check).toBeNull();
+  it("leaves operations listed only by title and summary out of the comparisons", () => {
+    expect(comparisonsOf(reportOf(ID, { operations: [brief] }))).toEqual([]);
   });
 
-  it("never falls back to the largest files", () => {
-    expect(reviewPriorities(reportOf(ID), files)).toEqual([]);
-    expect(reviewPriorities(null, files)).toEqual([]);
+  it("keeps older behavior changes first and never duplicates an id", () => {
+    const report = reportOf(ID, { behavior_changes: [changeOf("op-1")], operations: [operation] });
+    expect(comparisonsOf(report).map((c) => c.id)).toEqual(["op-1"]);
+    expect(comparisonsOf(report)[0].title).not.toBe("Process a payment event");
   });
 });
 
@@ -193,7 +160,7 @@ describe("file explanations", () => {
   });
 });
 
-describe("files a report names, and changes that name none", () => {
+describe("files a report names", () => {
   const report = reportOf(ID, {
     nodes: [nodeOf("a", { paths: ["a.py", "b.py"] }), nodeOf("b", { paths: ["a.py"] })],
     behavior_changes: [changeOf("tied", { paths: ["c.py"] }), changeOf("loose"), changeOf("via-node", { node_ids: ["b"] })],
@@ -202,10 +169,6 @@ describe("files a report names, and changes that name none", () => {
   it("lists the files named by components and behavior changes, once each", () => {
     expect(reportedPaths(report)).toEqual(["a.py", "b.py", "c.py"]);
     expect(reportedPaths(null)).toEqual([]);
-  });
-
-  it("finds the behavior changes that cannot be shown next to a file", () => {
-    expect(unattachedChanges(report, indexReport(report)).map((c) => c.id)).toEqual(["loose"]);
   });
 
   it("adds named files to the explorer after the observed and explained ones", () => {
@@ -247,21 +210,31 @@ describe("file entries and groups", () => {
 });
 
 describe("observedChecks", () => {
-  it("separates test commands from other failures and counts failed tests", () => {
+  it("separates test commands from other failures and judges each command by its last run", () => {
     const events = [
       event(1, "Edit a.py"),
       event(2, "$ pytest -q", { status: "failed", detail: { exit_code: 1, test_run: true } }),
       event(3, "$ pytest -q", { detail: { exit_code: 0, test_run: true } }),
       event(4, "$ ls nope", { tool_name: "Bash", status: "failed", detail: { exit_code: 2 } }),
+      event(5, "$ npx vitest run 2>&1 | tail -3", { detail: { exit_code: 0, test_run: true } }),
+      event(6, "$ cd web && npm test", { status: "failed", detail: { exit_code: 1, test_run: true } }),
+      // Mentions a runner without running it: not a test run, so its failure is an ordinary error.
+      event(7, '$ grep -n "pytest" notes.md', { status: "failed", detail: { exit_code: 1, test_run: true } }),
     ];
     const checks = observedChecks(events);
-    expect(checks.tests.map((e) => e.id)).toEqual([2, 3]);
-    expect(checks.errors.map((e) => e.id)).toEqual([4]);
-    expect(checks.failedTests).toBe(1);
+    expect(checks.tests.map((run) => [run.event.id, run.outcome])).toEqual([
+      [2, "failed"],
+      [3, "passed"],
+      [5, "unclear"],
+      [6, "failed"],
+    ]);
+    expect(checks.latest.map((run) => run.event.id)).toEqual([3, 5, 6]);
+    expect([checks.passedTests, checks.failedTests, checks.unclearTests]).toEqual([1, 1, 1]);
+    expect(checks.errors.map((e) => e.id)).toEqual([4, 7]);
   });
 });
 
-describe("interactions", () => {
+describe("components a behavior change names", () => {
   const steps = [
     { source: "app", target: "page", action: "renders", phase: "both" as const },
     { source: "page", target: "page", action: "renders tabs", phase: "before" as const },
@@ -274,20 +247,83 @@ describe("interactions", () => {
   });
   const index = indexReport(report);
 
-  it("orders participants by first appearance and ignores ids the report does not define", () => {
-    expect(participants(steps, index).map((n) => n.id)).toEqual(["app", "page", "shell"]);
-  });
-
-  it("shows the flow as it was before, as it is after, or everything", () => {
-    expect(interactionsIn(steps, "before").map((s) => s.action)).toEqual(["renders", "renders tabs"]);
-    expect(interactionsIn(steps, "after").map((s) => s.action)).toEqual(["renders", "portals nav", "unknown source"]);
-    expect(interactionsIn(steps, "all")).toHaveLength(4);
-  });
-
   it("links a behavior change to every component it names, in node_ids or interactions", () => {
     expect(nodesForChange(index, report.behavior_changes[0]).map((n) => n.id)).toEqual(["extra", "app", "page", "shell"]);
     expect(pathsForChange(index, report.behavior_changes[0])).toEqual(["x.ts", "App.tsx", "page.tsx", "Shell.tsx"]);
     expect(index.changesByNode.get("shell")?.map((c) => c.id)).toEqual(["change-1"]);
-    expect(changesForPath(index, "App.tsx").map((c) => c.id)).toEqual(["change-1"]);
+  });
+});
+
+describe("explanationCoverage", () => {
+  it("counts observed files that have a note, by path only", () => {
+    const report = reportOf(ID, { file_notes: [noteOf("a.py"), noteOf("b.py"), noteOf("not-observed.py")] });
+    const files = [file("a.py"), file("b.py"), file("c.py")];
+    expect(explanationCoverage(report, files)).toEqual({ explained: 2, total: 3 });
+  });
+
+  it("has nothing to compare without a report or observed files", () => {
+    expect(explanationCoverage(null, [file("a.py")])).toBeNull();
+    expect(explanationCoverage(reportOf(ID), [])).toBeNull();
+    expect(explanationCoverage(reportOf(ID), null)).toBeNull();
+  });
+});
+
+describe("impacts", () => {
+  it("lists high impacts first and otherwise keeps the agent's order", () => {
+    const impact = (category: "api" | "data" | "security", high = false) => ({
+      category,
+      summary: category,
+      high,
+      operation_ids: [],
+      node_ids: [],
+      paths: [],
+    });
+    const report = reportOf(ID, { impacts: [impact("api"), impact("data", true), impact("security")] });
+    expect(impactsOf(report).map((i) => i.category)).toEqual(["data", "api", "security"]);
+    expect(impactsOf(null)).toEqual([]);
+  });
+});
+
+
+describe("overview helpers", () => {
+  it("splits a summary into points, one per sentence, without breaking inside identifiers", () => {
+    expect(summaryPoints("Retries stop after 3 attempts. Keys use v1.2 format. 422 is returned.")).toEqual([
+      "Retries stop after 3 attempts.",
+      "Keys use v1.2 format.",
+      "422 is returned.",
+    ]);
+    expect(summaryPoints("  ")).toEqual([]);
+  });
+
+  it("keeps only actions the developer must take", () => {
+    const report = reportOf("r", {
+      review_guide: {
+        items: [],
+        start_here: [],
+        next_actions: ["Commit Stage 3.", "Review the changes.", "Continue with the settings page.", "Apply the migration.", "Set API_KEY."],
+      },
+    });
+    expect(requiredActions(report)).toEqual(["Apply the migration.", "Set API_KEY."]);
+    expect(requiredActions(null)).toEqual([]);
+  });
+
+  it("reads operations and older behavior changes as one list, detailed ones first", () => {
+    const report = reportOf("r", {
+      schema_version: 3,
+      operations: [
+        { id: "named", title: "Only named", summary: "s", why: null, trigger: null, before: [], after: [], flow: [], node_ids: [], paths: ["a.py"], uncertainties: [] },
+        { id: "op", title: "Detailed", status: "added", summary: "s", why: "w", trigger: "POST /x", before: [], after: ["step"], flow: [], node_ids: [], paths: [], uncertainties: [] },
+      ],
+      behavior_changes: [
+        { id: "old", title: "Older", description: "d", representation: "flow", before_steps: ["b"], after_steps: ["a"], uncertainties: [], node_ids: [], interactions: [], paths: ["b.py"] },
+      ],
+    });
+    const behaviors = behaviorsOf(report, indexReport(report));
+    expect(behaviors.map((b) => [b.id, b.status, b.paths])).toEqual([
+      ["op", "added", []],
+      ["old", null, ["b.py"]],
+      ["named", null, ["a.py"]],
+    ]);
+    expect(behaviorsOf(null, indexReport(null))).toEqual([]);
   });
 });

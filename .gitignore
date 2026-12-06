@@ -19,6 +19,9 @@ coverage/
 .env.*
 !.env.example
 
+# Working plan: ignored until the work is committed. Then remove this line and delete the file.
+docs/phase-3-plan.md
+
 # OS / editor
 .DS_Store
 .idea/

@@ -72,6 +72,28 @@ function ReportCost({ usage }: { usage: RunUsage }) {
   );
 }
 
+/** What the optional get_run_changes answers added to the context. Absent when not called. */
+function LookupCost({ usage }: { usage: RunUsage }) {
+  const lookups = usage.lookups;
+  if (!lookups) return null;
+  return (
+    <div className="usage__report">
+      <p className="usage__report-title">
+        get_run_changes answers <Badge tone="neutral">Estimate</Badge>
+      </p>
+      <p>
+        About <strong>{n(lookups.estimated_tokens)}</strong> input tokens from {n(lookups.calls)}{" "}
+        {lookups.calls === 1 ? "call" : "calls"}, estimated from the size of the answers (
+        {n(lookups.result_chars)} characters).
+      </p>
+      <p className="muted">
+        Each answer enters the context once and is then re-read from the prompt cache on every later
+        turn, so it is included in the cache figures above.
+      </p>
+    </div>
+  );
+}
+
 function Completeness({ usage }: { usage: RunUsage }) {
   if (usage.completeness === "complete") return <Badge tone="ok">Measured</Badge>;
   return (
@@ -120,6 +142,7 @@ export function UsageSection({ run }: { run: RunDetail }) {
           <>
             <Figures usage={usage} />
             <ReportCost usage={usage} />
+            <LookupCost usage={usage} />
           </>
         )}
         <p className="muted usage__footnote">
