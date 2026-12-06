@@ -43,6 +43,10 @@ INSTRUCTIONS = (
     "task, compacted context, files changed by commands or generators), call get_run_changes "
     "without a path for the lightweight file list; fetch a single diff only when you need it. "
     "Skip both when you already know your changes.\n"
+    "A run covers only the changes made since its own prompt; files changed under an earlier "
+    "prompt (for example before an interruption) belong to that run. When this prompt continues "
+    "earlier work, explain this run's changes first; you may keep notes for files changed "
+    "earlier when they help, and say in the summary that the task continues earlier work.\n"
     "Report only what you know: say 'unknown' or add an uncertainty instead of inventing earlier "
     "behavior, reasons, relationships, test results or line numbers.\n"
     "Spend words by significance, not by lines changed or by frontend versus backend. Explain in "
@@ -72,8 +76,11 @@ INSTRUCTIONS = (
     "decides, stores or returns) and a concrete behavior_change, never just 'New' or 'The X "
     "view'; source_refs give the exact file and symbol. "
     "impacts: only categories really affected, each linked to an operation, node or file.\n"
-    "review_guide.items: only changes whose consequences deserve a closer look; set high only "
-    "when justified. next_actions: what the developer still has to do."
+    "summary: two to five short sentences, each a distinct outcome; the dashboard shows them as "
+    "bullet points. review_guide.items: only changes whose consequences deserve a closer look; "
+    "set high only when justified. next_actions: only what the developer must do for the change "
+    "to work or be trusted (a migration, an environment variable, a manual check, a dependency); "
+    "never commit, review or continue."
 )
 
 
@@ -122,7 +129,8 @@ def build_server(api_url: str | None = None, repository: RepositoryRef | None = 
         if response.status_code == 200:
             status = response.json().get("status", "saved")
             log.info("report %s", status, extra={"run_id": str(run_id)})
-            return f"ScribeRun report {status} for run {run_id}."
+            note = coverage_note(base_url, run_id, report)
+            return f"ScribeRun report {status} for run {run_id}.{note}"
         if response.status_code == 422:
             raise ToolError(f"ScribeRun rejected the report: {_summarize_422(response)}")
         if response.status_code == 409:
@@ -181,6 +189,55 @@ def build_server(api_url: str | None = None, repository: RepositoryRef | None = 
         return text
 
     return server
+
+
+NOTE_NAMES = 8
+
+
+def _names(paths: list[str]) -> str:
+    shown = ", ".join(paths[:NOTE_NAMES])
+    return shown if len(paths) <= NOTE_NAMES else f"{shown} and {len(paths) - NOTE_NAMES} more"
+
+
+def coverage_note(base_url: str, run_id: UUID, report: RunReport) -> str:
+    """
+    Compare the files the report explains with the files ScribeRun has observed so far for this
+    run. Informational only: the report is already saved, the final snapshot is taken when the
+    session stops, and any failure here returns an empty note.
+    """
+    try:
+        response = httpx.get(f"{base_url}/api/runs/{run_id}/files", timeout=REQUEST_TIMEOUT_SECONDS)
+        if response.status_code != 200:
+            return ""
+        listing = response.json()
+    except (httpx.HTTPError, ValueError):
+        return ""
+    if not isinstance(listing, dict) or not listing.get("taken_at"):
+        return ""  # nothing observed yet (or a run without hooks): there is nothing to compare
+    observed = {f.get("path") for f in listing.get("files", []) if isinstance(f, dict)}
+    explained = [note.path for note in report.file_notes]
+    lines = []
+    # A shortened list cannot prove a file is missing from it.
+    not_changed = [] if listing.get("truncated") else [p for p in explained if p not in observed]
+    if not_changed:
+        lines.append(
+            f"{len(not_changed)} explained file(s) have no change observed in this run so far: "
+            f"{_names(not_changed)}. The dashboard lists them apart from this run's changed "
+            "files, which is expected for files changed under an earlier prompt."
+        )
+    unexplained = sorted(p for p in observed - set(explained) if p)
+    if unexplained:
+        lines.append(
+            f"{len(unexplained)} observed changed file(s) have no file note: {_names(unexplained)}."
+        )
+    if not lines:
+        return ""
+    return (
+        "\nFor information (nothing was rejected): "
+        + " ".join(lines)
+        + " ScribeRun takes its final snapshot when the session stops; calling record_run "
+        "again is optional."
+    )
 
 
 def _api_get(base_url: str, path: str, run_id: UUID, params: dict[str, str] | None = None) -> Any:

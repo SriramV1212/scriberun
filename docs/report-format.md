@@ -19,6 +19,7 @@ references between fields are checked.
 
 | Field | What it holds |
 | --- | --- |
+| `title` | A short name for the task, like a pull request title (up to 100 characters). Reports without one are titled from their summary |
 | `summary` | What was implemented or attempted |
 | `task_status` | `completed`, `incomplete`, `failed` or `unknown` |
 | `file_notes` | One for every changed file: what it does and contains, what changed and why, how significant the change is, and a group shared by related files. Minor files get a short note rather than none. The Overview shows how many observed files have a note |

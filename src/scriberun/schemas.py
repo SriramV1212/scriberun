@@ -51,6 +51,7 @@ Slug = Annotated[str, StringConstraints(pattern=_SLUG_PATTERN)]
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 Step = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+RunTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 Note = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
 
 _WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:")
@@ -232,7 +233,10 @@ class ReviewGuide(_Strict):
     next_actions: list[Step] = Field(
         default_factory=list,
         max_length=10,
-        description="What the developer still has to do.",
+        description=(
+            "Only what the developer must do for the change to work or be trusted (a migration, "
+            "an environment variable, a manual check). Never commit, review or continue."
+        ),
     )
 
 
@@ -456,7 +460,21 @@ class RunReport(_Strict):
     schema_version: SkipJsonSchema[Literal[1, 2, 3]] = SCHEMA_VERSION
     run_id: UUID = Field(description="The run id given in the ScribeRun instruction.")
     task_status: Literal["completed", "incomplete", "failed", "unknown"]
-    summary: Text = Field(description="What was implemented or attempted.")
+    # Added in version 3 (optional): older reports have none and get a title from their summary.
+    title: RunTitle | None = Field(
+        default=None,
+        description=(
+            "A short name for the task, like a pull request title: about eight words, no "
+            "trailing period, e.g. 'Retry failed webhook deliveries'. Not the summary's first "
+            "sentence."
+        ),
+    )
+    summary: Text = Field(
+        description=(
+            "What was implemented or attempted: two to five short sentences, each a distinct "
+            "outcome (shown as bullet points)."
+        )
+    )
     # Older form of before/after comparisons (versions 1 and 2), replaced by ``operations``.
     behavior_changes: SkipJsonSchema[list[BehaviorChange]] = Field(
         default_factory=list, max_length=25

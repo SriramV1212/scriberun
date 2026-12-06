@@ -233,6 +233,7 @@ _RUN_COLUMNS = f"""
     repo.id AS repository_id, repo.display_name AS repository_name, repo.path AS repository_path,
     (rep.run_id IS NOT NULL) AS has_report,
     rep.payload ->> 'task_status' AS task_status,
+    rep.payload ->> 'title' AS title,
     rep.payload ->> 'summary' AS summary
 """
 _RUN_FROM = """

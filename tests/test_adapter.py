@@ -39,7 +39,28 @@ def posted(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
         return FakeResponse(200, {"status": "created"})
 
     monkeypatch.setattr(httpx, "post", fake_post)
+    # The informational coverage check reads the run's files; by default there is no such run.
+    monkeypatch.setattr(httpx, "get", lambda *_, **__: FakeResponse(404))
     return calls
+
+
+def observed_files(monkeypatch: pytest.MonkeyPatch, listing: dict[str, Any] | Exception) -> None:
+    def fake_get(url: str, **_: Any) -> FakeResponse:
+        assert url.endswith("/files")
+        if isinstance(listing, Exception):
+            raise listing
+        return FakeResponse(200, listing)
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+
+
+def listing_of(*paths: str, truncated: bool = False) -> dict[str, Any]:
+    return {
+        "files": [{"path": p} for p in paths],
+        "total_changed": len(paths),
+        "truncated": truncated,
+        "taken_at": "2026-12-06T00:00:00Z",
+    }
 
 
 async def call_record_run(arguments: dict[str, Any]) -> tuple[bool, str]:
@@ -395,3 +416,75 @@ async def test_an_api_error_is_reported(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(httpx, "get", lambda *_, **__: FakeResponse(500, None))
     is_error, text = await call_changes({"run_id": RUN_ID})
     assert is_error and "HTTP 500" in text
+
+
+# -- informational coverage note (interrupted and resumed work) -----------------------------------
+
+
+def report_explaining(run_id: str, *paths: str) -> dict[str, Any]:
+    return make_report(run_id, file_notes=[{"path": p, "role": f"What {p} does."} for p in paths])
+
+
+async def test_matching_files_add_no_note(
+    posted: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_id = str(uuid.uuid4())
+    observed_files(monkeypatch, listing_of("a.py", "b.py"))
+    is_error, text = await call_record_run(
+        {"run_id": run_id, "report": report_explaining(run_id, "a.py", "b.py")}
+    )
+    assert not is_error and text == f"ScribeRun report created for run {run_id}."
+
+
+async def test_resumed_work_is_saved_and_the_difference_is_only_reported(
+    posted: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run that continues an interrupted one may explain files changed under the earlier prompt."""
+    run_id = str(uuid.uuid4())
+    observed_files(monkeypatch, listing_of("a.py", "new.py"))
+    is_error, text = await call_record_run(
+        {"run_id": run_id, "report": report_explaining(run_id, "a.py", "earlier.py")}
+    )
+    assert not is_error, "a discrepancy never rejects the report"
+    assert len(posted) == 1
+    assert "nothing was rejected" in text
+    assert "1 explained file(s) have no change observed in this run so far: earlier.py" in text
+    assert "1 observed changed file(s) have no file note: new.py" in text
+    assert "final snapshot when the session stops" in text
+
+
+async def test_long_lists_are_shortened(
+    posted: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_id = str(uuid.uuid4())
+    observed_files(monkeypatch, listing_of(*[f"f{i}.py" for i in range(12)]))
+    _, text = await call_record_run({"run_id": run_id, "report": make_report(run_id)})
+    assert "12 observed changed file(s)" in text and "and 4 more" in text
+
+
+@pytest.mark.parametrize(
+    "listing",
+    [
+        {"files": [], "total_changed": 0, "truncated": False, "taken_at": None},
+        httpx.ConnectError("refused"),
+        listing_of("a.py", truncated=True),
+    ],
+    ids=["nothing-observed-yet", "api-unreachable", "truncated-list"],
+)
+async def test_no_note_without_reliable_evidence(
+    posted: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch, listing: Any
+) -> None:
+    run_id = str(uuid.uuid4())
+    observed_files(monkeypatch, listing)
+    is_error, text = await call_record_run(
+        {"run_id": run_id, "report": report_explaining(run_id, "a.py", "elsewhere.py")}
+    )
+    assert not is_error
+    assert "elsewhere.py" not in text
+
+
+def test_instructions_say_a_run_covers_its_own_prompt_and_actions_are_real() -> None:
+    from scriberun.adapter import INSTRUCTIONS
+
+    assert "A run covers only the changes made since its own prompt" in INSTRUCTIONS
+    assert "never commit, review or continue" in INSTRUCTIONS

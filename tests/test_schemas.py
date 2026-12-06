@@ -66,6 +66,17 @@ def test_summary_is_bounded_and_nonblank() -> None:
         validate(make_report(summary="   "))
 
 
+def test_title_is_optional_short_and_nonblank() -> None:
+    assert validate(make_report()).title is None, "older reports have no title"
+    assert validate(make_report(title="  Retry failed webhook deliveries ")).title == (
+        "Retry failed webhook deliveries"
+    )
+    with pytest.raises(ValidationError):
+        validate(make_report(title="x" * 101))
+    with pytest.raises(ValidationError):
+        validate(make_report(title="   "))
+
+
 def test_list_sizes_are_bounded() -> None:
     with pytest.raises(ValidationError):
         validate(make_report(limitations=["note"] * 26))
