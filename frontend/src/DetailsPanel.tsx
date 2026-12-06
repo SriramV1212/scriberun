@@ -5,9 +5,10 @@
  * page, keeps focus inside while open, and closes with Escape, the close button or a click
  * outside, returning focus to where it was.
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { ActivityLog, TestDetails } from "./Checks";
 import { formatAbsolute, formatDuration, stateLabel } from "./format";
+import { useModal } from "./hooks";
 import { type ObservedChecks } from "./report";
 import { UsageSection } from "./Usage";
 import { Disclosure } from "./ui";
@@ -94,8 +95,6 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-const FOCUSABLE = 'a[href], button:not([disabled]), input, select, textarea, [tabindex]:not([tabindex="-1"])';
-
 export function DetailsPanel({
   run,
   events,
@@ -112,37 +111,7 @@ export function DetailsPanel({
   const panelRef = useRef<HTMLDivElement>(null);
   const report = run.report;
 
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    panelRef.current?.focus();
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        onClose();
-        return;
-      }
-      if (event.key !== "Tab" || !panelRef.current) return;
-      // Keep Tab inside the panel while it is open.
-      const items = [...panelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.offsetParent !== null || el === document.activeElement);
-      if (items.length === 0) return;
-      const first = items[0];
-      const last = items[items.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener("keydown", onKey);
-    document.body.classList.add("has-panel");
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.body.classList.remove("has-panel");
-      previous?.focus?.();
-    };
-  }, [onClose]);
+  useModal(panelRef, onClose);
 
   return (
     <div className="details-layer">

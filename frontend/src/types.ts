@@ -307,6 +307,9 @@ export interface RunDetail extends RunSummary {
   usage: RunUsage | null;
 }
 
+/** What a recorded test command's exit code shows (see tests.ts). */
+export type TestOutcome = "passed" | "failed" | "unclear" | "interrupted";
+
 export interface ActivityEvent {
   id: number;
   occurred_at: string;
@@ -315,7 +318,18 @@ export interface ActivityEvent {
   status: "ok" | "failed" | "interrupted";
   /** A sanitized one-line summary; raw tool input and output are never stored. */
   summary: string;
-  detail: { exit_code?: number | null; duration_ms?: number | null; test_run?: boolean; subagent?: boolean };
+  detail: {
+    exit_code?: number | null;
+    duration_ms?: number | null;
+    test_run?: boolean;
+    subagent?: boolean;
+    /**
+     * Only in an export that leaves shell commands out: the command text is gone, so what its
+     * exit code showed was worked out before it was removed, and `command` numbers the distinct
+     * test commands (1, 2, ...) so a repeated command still counts once.
+     */
+    redacted?: { outcome: TestOutcome; command: number };
+  };
 }
 
 export interface EventList {
@@ -354,4 +368,32 @@ export interface FileDiff {
   deletions: number;
   diff_truncated: boolean;
   updated_at: string;
+}
+
+/** What an export includes. */
+export interface ExportOptions {
+  /** The agent's report: summary, explanations, groupings, impacts and priorities. */
+  analysis: boolean;
+  /** The activity log, shell commands and the repository's absolute path on this machine. */
+  activity: boolean;
+}
+
+/** Added to a bundle by the exporter; the API's own bundle has none. */
+export interface ExportInfo {
+  exported_at: string;
+  options: ExportOptions;
+}
+
+/**
+ * One run as stored: the run, its events, its files and every captured diff, read in one
+ * consistent snapshot (`GET /api/runs/{id}/bundle`). Both export formats are built from it.
+ */
+export interface RunBundle {
+  bundle_version: number;
+  run: RunDetail;
+  events: EventList;
+  files: FileList;
+  /** The captured diff of every file that has one, by path. */
+  diffs: Record<string, FileDiff>;
+  export?: ExportInfo;
 }

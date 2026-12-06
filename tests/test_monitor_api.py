@@ -275,6 +275,81 @@ def test_file_listing_omits_diffs_and_the_diff_endpoint_returns_one(client: Test
     assert client.get(f"/api/runs/{run_id}/files/diff").status_code == 422
 
 
+def test_the_bundle_holds_what_the_granular_endpoints_return(client: TestClient) -> None:
+    run_id = begin(client)
+    post_events(
+        client,
+        run_id,
+        event=event(
+            "Bash",
+            "$ pytest -q",
+            detail={"exit_code": 0, "duration_ms": 90, "test_run": True, "subagent": False},
+        ),
+        changes=snapshot(
+            [
+                file_change("a.py"),
+                file_change(".env", content="sensitive", diff=None, additions=0, deletions=0),
+            ]
+        ),
+    )
+    finish(client, run_id)
+
+    response = client.get(f"/api/runs/{run_id}/bundle")
+    assert response.status_code == 200
+    bundle = response.json()
+    assert bundle["bundle_version"] == 1
+    assert bundle["run"] == client.get(f"/api/runs/{run_id}").json()
+    assert bundle["events"] == client.get(f"/api/runs/{run_id}/events").json()
+    assert bundle["files"] == client.get(f"/api/runs/{run_id}/files").json()
+    # Only files with a captured diff appear in `diffs`; the sensitive file is listed by path only.
+    assert list(bundle["diffs"]) == ["a.py"]
+    one = client.get(f"/api/runs/{run_id}/files/diff", params={"path": "a.py"}).json()
+    assert bundle["diffs"]["a.py"] == one
+
+
+def test_the_bundle_of_an_unknown_run_is_not_found(client: TestClient) -> None:
+    assert client.get(f"/api/runs/{uuid.uuid4()}/bundle").status_code == 404
+    assert client.get("/api/runs/not-a-run/bundle").status_code == 422
+
+
+def test_the_bundle_never_carries_development_token_metrics(clean_db: str) -> None:
+    settings = Settings(database_url=clean_db, allowed_hosts=("testserver",), dev_metrics=True)
+    with TestClient(create_app(settings)) as c:
+        run_id = begin(c)
+        post_events(c, run_id, changes=snapshot([file_change()]))
+        run = c.get(f"/api/runs/{run_id}/bundle").json()["run"]
+        assert run["dev_metrics"] is False and run["usage"] is None
+
+
+def test_the_bundle_is_one_snapshot_even_while_the_run_changes(
+    client: TestClient, clean_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scriberun.api import monitor_db
+
+    run_id = begin(client)
+    post_events(client, run_id, changes=snapshot([file_change("a.py")]))
+    original = client.get(f"/api/runs/{run_id}/files/diff", params={"path": "a.py"}).json()["diff"]
+
+    real_list_files = monitor_db.list_files
+
+    def list_files_then_a_concurrent_write(conn: Any, rid: Any) -> Any:
+        result = real_list_files(conn, rid)
+        # Another request commits a new diff for the file after the bundle has started reading.
+        with psycopg.connect(clean_db, autocommit=True) as other:
+            other.execute(
+                "UPDATE file_changes SET diff = 'changed meanwhile' WHERE run_id = %s", (run_id,)
+            )
+        return result
+
+    monkeypatch.setattr(monitor_db, "list_files", list_files_then_a_concurrent_write)
+    bundle = client.get(f"/api/runs/{run_id}/bundle").json()
+    assert bundle["diffs"]["a.py"]["diff"] == original
+
+    # The write was real: a later read sees it.
+    after = client.get(f"/api/runs/{run_id}/bundle").json()
+    assert after["diffs"]["a.py"]["diff"] == "changed meanwhile"
+
+
 def test_file_updated_at_only_moves_when_the_change_does(client: TestClient) -> None:
     run_id = begin(client)
     post_events(client, run_id, changes=snapshot([file_change()], now(1)))

@@ -12,9 +12,9 @@
  * Only the stored one-line summary is available: a command cut short or spread over several lines
  * (shown ending in "…") is unclear too.
  */
-import type { ActivityEvent } from "./types";
+import type { ActivityEvent, TestOutcome } from "./types";
 
-export type TestOutcome = "passed" | "failed" | "unclear" | "interrupted";
+export type { TestOutcome };
 
 /** A test runner, anywhere in one simple command (same list as the server's). */
 const TEST_RUNNER =
@@ -90,6 +90,8 @@ export function isTestSegment(segment: string): boolean {
  */
 export function testOutcomeOf(event: ActivityEvent): TestOutcome | null {
   if (!event.detail.test_run) return null;
+  // An export without shell commands carries the result that was worked out before they were removed.
+  if (event.detail.redacted) return event.detail.redacted.outcome;
   const text = event.summary.replace(/^\$\s*/, "");
   const cut = /…\s*$/.test(text);
   const { segments, ops } = splitCommand(text.replace(/\s*…\s*$/, ""));
@@ -116,4 +118,5 @@ export function testOutcomeOf(event: ActivityEvent): TestOutcome | null {
 }
 
 /** The command a test run is grouped by: its text, so a repeated command counts once. */
-export const commandOf = (event: ActivityEvent) => event.summary.replace(/^\$\s*/, "").trim();
+export const commandOf = (event: ActivityEvent) =>
+  event.detail.redacted ? `test command ${event.detail.redacted.command}` : event.summary.replace(/^\$\s*/, "").trim();

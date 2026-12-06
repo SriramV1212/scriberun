@@ -228,7 +228,7 @@ export function Notice({
   role,
   children,
 }: {
-  tone: "error" | "info";
+  tone: "error" | "info" | "warn";
   role?: "alert" | "status";
   children: ReactNode;
 }) {

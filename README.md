@@ -123,6 +123,29 @@ still shows everything that was recorded, marked "Analysis unavailable".
 
 The agent's report is described in [docs/report-format.md](docs/report-format.md).
 
+## Exporting a run
+
+The Export button in a run's header saves the run as a Markdown file that another model or coding
+agent can read, for example to review the change independently or to continue the work. The file
+is made on your machine from the stored run: no model is called and nothing is uploaded.
+
+It holds the prompt, the run's context, the observed test results and every captured diff, copied
+unchanged, with the agent's report and explanations in their own labelled sections, so what
+ScribeRun observed and what the agent claims stay apart. Missing reports, files without a diff and
+capture limits are stated, not hidden. Two options change what is included:
+
+- **Include the agent's analysis** (on by default). Turn it off to export only what ScribeRun
+  observed, for a review that does not start from the agent's account. Its summary, explanations,
+  groupings, impacts and priorities are then absent from the file, not just hidden.
+- **Include the activity log, shell commands and local paths** (off by default). When on, the file
+  lists every recorded tool call, oldest first. Test results are listed either way, without the
+  command text unless this is on.
+
+The prompt, the captured diffs and the agent's analysis are copied as they are, so they can contain
+sensitive code, credentials, commands or local paths whichever options you choose. ScribeRun leaves
+out only the files it recognises as sensitive (such as `.env`), so review the file before sharing it. Diffs keep 3 lines of context, so a reader sees the changed sections, not whole
+files.
+
 ## What ScribeRun records
 
 | | Recorded | Not recorded |

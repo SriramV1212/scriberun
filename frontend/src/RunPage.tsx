@@ -8,6 +8,7 @@ import { createPortal } from "react-dom";
 import { fetchRun, fetchRunEvents, fetchRunFiles } from "./api";
 import { testStatusOf, TestStatusButton } from "./Checks";
 import { DetailsPanel } from "./DetailsPanel";
+import { ExportDialog } from "./ExportDialog";
 import { Files } from "./Files";
 import { formatAbsolute, formatRelative, runTitleOf } from "./format";
 import { useDocumentTitle, useHotkeys, usePolling } from "./hooks";
@@ -96,6 +97,7 @@ function Workspace({ run, route, title }: { run: RunDetail; route: Route; title:
   );
   const index = useMemo(() => indexReport(run.report), [run.report]);
   const [filesSlot, setFilesSlot] = useState<HTMLElement | null>(null);
+  const [exporting, setExporting] = useState(false);
   const view = route.view;
   const onLink = useLinkHandler();
 
@@ -167,23 +169,39 @@ function Workspace({ run, route, title }: { run: RunDetail; route: Route; title:
             </span>
           </p>
         </div>
-        <button
-          type="button"
-          className="run-head__details"
-          aria-label="Details"
-          aria-expanded={details}
-          aria-keyshortcuts="d"
-          title="Prompt, tests, activity, run details and raw report (d)"
-          onClick={() => setDetails(true)}
-        >
-          <svg className="icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true" focusable="false">
-            <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
-            <path d="M10 2.5v11" />
-          </svg>
-          <span className="run-head__details-label">Details</span>
-          <Kbd>d</Kbd>
-        </button>
+        <div className="run-head__actions">
+          <button
+            type="button"
+            className="run-head__details"
+            aria-label="Export"
+            aria-haspopup="dialog"
+            title="Save this run as a file to share"
+            onClick={() => setExporting(true)}
+          >
+            <svg className="icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+              <path d="M8 2.5v7.5M5 7.5l3 3 3-3M3 13h10" />
+            </svg>
+            <span className="run-head__details-label">Export</span>
+          </button>
+          <button
+            type="button"
+            className="run-head__details"
+            aria-label="Details"
+            aria-expanded={details}
+            aria-keyshortcuts="d"
+            title="Prompt, tests, activity, run details and raw report (d)"
+            onClick={() => setDetails(true)}
+          >
+            <svg className="icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true" focusable="false">
+              <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+              <path d="M10 2.5v11" />
+            </svg>
+            <span className="run-head__details-label">Details</span>
+            <Kbd>d</Kbd>
+          </button>
+        </div>
       </div>
+      {exporting && <ExportDialog runId={run.run_id} onClose={() => setExporting(false)} />}
       {details && (
         <DetailsPanel run={run} events={events.data} eventsError={events.error} checks={checks} onClose={closeDetails} />
       )}

@@ -161,3 +161,23 @@ class FileDiff(BaseModel):
     deletions: int
     diff_truncated: bool
     updated_at: datetime
+
+
+# Version of the RunBundle layout, written into every export so a reader can tell what it holds.
+BUNDLE_VERSION = 1
+
+
+class RunBundle(BaseModel):
+    """One run as stored, everything an export needs, read in a single consistent snapshot.
+
+    The same models as the granular endpoints, so a bundle holds exactly what the dashboard shows.
+    Development token metrics are never part of it. What an export leaves out (activity, local
+    paths, the agent's analysis) is decided by the exporter after this is read.
+    """
+
+    bundle_version: int = BUNDLE_VERSION
+    run: RunDetail
+    events: EventList
+    files: FileList
+    # The captured diff of every file that has one, by path.
+    diffs: dict[str, FileDiff]
