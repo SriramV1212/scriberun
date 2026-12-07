@@ -180,6 +180,20 @@ async def test_get_run_changes_schema_needs_only_the_run_id() -> None:
     assert "optional" in (tool.description or "").lower()
 
 
+def test_instructions_ask_for_what_the_file_does_without_overclaiming() -> None:
+    for phrase in (
+        "whatever this task changed in it",
+        "must stay true if the edit is undone",
+        "one sentence",
+        "3 to 5 at most",
+        "in backticks",
+        "never invent them",
+        "do not imply you know the rest",
+        "do not read more of a file just to write this",
+    ):
+        assert phrase in INSTRUCTIONS.lower(), phrase
+
+
 def test_instructions_state_the_reporting_principles() -> None:
     text = INSTRUCTIONS.lower()
     for phrase in (

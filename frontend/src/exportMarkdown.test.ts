@@ -87,6 +87,17 @@ describe("what is copied unchanged", () => {
   });
 });
 
+describe("what this file does", () => {
+  it("is a list under the file when the agent wrote one line per responsibility, and one line otherwise", () => {
+    const bundle = bundleOf();
+    bundle.run.report!.file_notes[0].role = "Reads events (`consume_events()`)\nSkips duplicates (`is_duplicate()`)";
+    const md = render(bundle);
+    expect(md).toContain("- **What this file does:**\n  - Reads events (`consume_events()`)\n  - Skips duplicates (`is_duplicate()`)");
+    expect(md).toContain("- **What this file does:** Tests greet().");
+    expect(md).not.toContain("**Role:**");
+  });
+});
+
 describe("observed and reported content stay apart", () => {
   it("labels the agent's explanation separately from the observed change, in every file", () => {
     const md = render(bundleOf());

@@ -1,6 +1,6 @@
 /**
  * The agent's explanation of one file, above its diff, as full-width sections in a fixed order:
- * Responsibility, What changed, Why, Logic changes and Related files. Each logic change opens and
+ * What this file does, What changed, Why, Logic changes and Related files. Each logic change opens and
  * closes with its chevron, shows how the code behaved before and after side by side, and has one
  * navigation action, "Show in diff", which highlights the lines it describes. The number before
  * its title is repeated in the diff's gutter. Everything here comes from the agent's report and is
@@ -427,8 +427,8 @@ export function FileExplain({
       {/* Short prose, stacked in rows: kept tight together so a one-line answer does not cost a screen. */}
       {note && (
         <div className="explain__rows">
-          <Part title={changeType === "deleted" ? "Was responsible for" : "Responsibility"} row>
-            <Prose text={note.role} />
+          <Part title={changeType === "deleted" ? "What this file did" : "What this file does"} row>
+            <Prose text={note.role} list />
           </Part>
           {change && (
             <Part title="What changed" row>
@@ -506,8 +506,8 @@ export function ContextExplain({
   return (
     <section className="explain" aria-label="Agent's explanation of this file">
       <div className="explain__rows">
-        <Part title="Responsibility" row>
-          <Prose text={context.role} />
+        <Part title="What this file does" row>
+          <Prose text={context.role} list />
         </Part>
         <Part title="Why it matters here" row>
           <Prose text={context.relevance} />

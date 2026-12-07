@@ -53,6 +53,8 @@ Step = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
 RunTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 Note = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+# What a file does: one sentence for a small file, a few short lines for a large one.
+FileRole = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=600)]
 
 _WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:")
 
@@ -159,10 +161,15 @@ class FileNote(_Strict):
     """What one changed file is for. The observed diff comes from ScribeRun, not from here."""
 
     path: RepoPath = Field(description="Repository-relative path of a file you changed.")
-    role: Step = Field(
+    role: FileRole = Field(
         description=(
-            "What the file does, what it contains and its role in the application; specific, "
-            "never its name restated (for a deleted file: what it was for)."
+            "What this file does, whatever this task changed in it: it must stay true if the edit "
+            "is undone, so never say what was added or changed (that goes in change). Its main "
+            "responsibilities and the logic it contains. A small file gets one specific sentence. "
+            "A larger file gets a few short lines (one per main responsibility, 3 to 5 at "
+            "most) that name the real functions, classes or constants in backticks, never an "
+            "inventory of every helper. Describe only what you have seen of the file and "
+            "never invent names. For a deleted file: what it did."
         )
     )
     change: Step | None = Field(
