@@ -161,21 +161,20 @@ A restrained neutral palette, slightly cool, with a single periwinkle accent; th
 **Character:** one well-tuned sans carries everything; monospace appears only for code, paths, commands and diff lines.
 
 ### Hierarchy
-The scale is sized to stay comfortable at 90% browser zoom, the developer's default. Every size is a token (`--text-xs` 13, `--text-sm` 14, `--text-base` 15, `--text-read` 16 (Overview only), `--text-md` 17, `--text-lg` 20, `--text-xl` 28, `--text-code` 13.5); no component uses a raw pixel or rem size.
+The scale is sized to stay comfortable at 90% browser zoom, the developer's default, and is the same on every page: four steps carry the hierarchy. Every size is a token (`--text-xs` 14, `--text-sm` 15, `--text-base` 16, `--text-md` 18, `--text-read` 18, `--text-lg` 20, `--text-section` 24, `--text-xl` 28, `--text-code` 15); no component uses a raw pixel or rem size.
 
 - **Title** (640, 28px, 1.22, -0.024em): the page title, one per page. Run titles wrap to at most two lines.
-- **Section heading** (620, 20px): Overview sections (Summary, System impact, Next steps, Caveats and limitations, Changed files) and the Details panel title.
-- **Subheading** (620, 17px): one impact area on the Overview, a file name in Files.
-- **Lead** (400, 17px, 1.6): summary points on the Overview, max 76ch.
-- **Reading text** (400, 16px, 1.55, `--text-read`): running text on the Overview, which is read rather than scanned. Used only there; Files and the rest of the app keep body.
-- **Body** (400, 15px, 1.6): everything else that is read. Prose keeps a 65–90ch measure.
-- **Label** (500, 14px): metadata, control text, panel headings, secondary lines. 13px is the floor, used for counts, hints and marks.
-- **Code** (400, 13.5–14px): paths, commands, diff lines, file names in the explorer.
+- **Header** (650, 24px, `--text-section`): the Overview's five sections, the Details panel title, and in Files the file name, "Explanation" and "Code diff".
+- **Subheader** (620, 20px, `--text-lg`): an impact area on the Overview, each part of a file's explanation (Responsibility, What changed, Why, Logic changes, What to check, Related files) and each part of the Details panel.
+- **Reading text** (400, 18px, 1.55, `--text-read`): every explanation the reader reads: the Overview's summary, impact points, steps, caveats and per-file lines; in Files, the explanation, each logic change (its title in weight 580, Before and After, Effect, Why) and related files; the Details panel's prose. One size, so a page never mixes text sizes.
+- **Body and controls** (400, 16px, 1.6, `--text-base`): navigation, inputs, buttons, the run list and everything else.
+- **Small** (400, 15px, `--text-sm`): file names, status words, line counts, paths, tags, hints, the file tree, the activity log and test commands. 14px (`--text-xs`) is the floor, used for marks and counts.
+- **Code** (400, 15px, `--text-code`): diff lines, commands, paths and file names.
 
 ### Named Rules
-**The Few Sizes Rule.** Hierarchy is carried by the eight tokens above. A new size needs a reason that none of them can serve.
+**The Few Sizes Rule.** Hierarchy is carried by the tokens above. A new size needs a reason that none of them can serve.
 
-**The 90% Rule.** Every page is checked at 90% zoom: nothing a reader needs falls below 13px, and code is never smaller than body labels.
+**The 90% Rule.** Every page is checked at 90% zoom: nothing a reader needs falls below 14px, and code is never smaller than the small text.
 
 **The No Eyebrow Rule.** No uppercase tracked labels above headings, and no decorative numbering. Numbers appear only where order is information (steps, review priority).
 
@@ -186,7 +185,7 @@ A persistent left sidebar holds the brand, primary navigation (Runs), the run's 
 The content area uses the available width; no page is capped at a narrow column. Each page caps itself where lines would get too long: the run list at 1600px, the Overview dashboard at 1560px, Files not at all because diffs need the width. Inside those, prose keeps a reading measure (summary points 80ch, explanations 80–90ch), so wide screens get more columns and wider code, not longer lines.
 
 - **Runs:** a toolbar (search, repository filter, sort) above one framed table with column headings (Status, Run, Repository when there are several, Files changed, Updated). Below 1180px each row stacks title and summary above a line of facts; on phones the repository column goes.
-- **Overview:** one column up to 1120px, top to bottom: Summary, System impact, Next steps, Caveats and limitations, Changed files (and Latest activity under the summary while a run is live). Sections with nothing to say are not rendered, heading included.
+- **Overview:** one column up to 1120px, top to bottom: Summary, System impact, Next steps, Caveats and limitations, Changed files (and Latest activity under the summary while a run is live). Sections with nothing to say are not rendered, heading included. The run header (title, status line, Export, Details and the shortcuts button) stays at the top of the window while the Overview scrolls, on a solid background with a hairline below it (from 861px; below that the sidebar is a top bar and nothing sticks). Files keeps the header in the flow, since its file header is the sticky one.
 - **Files:** explorer in the sidebar; the file header, explanation and diff across the page.
 
 Spacing follows a 4px base (4, 8, 12, 16, 24, 36, 48, 56). Groups are tight (4–8px), dashboard sections are separated by 48px, and there is more space above a heading than below it. The keyboard shortcuts button stays in the top-right corner of the content area on every page; on run pages the Details button sits beside it.
@@ -211,7 +210,7 @@ Gently rounded, never soft: 8px for framed lists and panels, 5px for controls, i
 - **Text buttons:** accent text without a frame for in-flow actions ("Show all 6", "Clear search").
 
 ### Inputs and Selects
-- **Style:** 32px tall, surface background, strong border, 5px corners, 13px text. Native selects are kept for accessibility and styled only at the frame.
+- **Style:** 32px tall, surface background, strong border, 5px corners, 15px text. Native selects are kept for accessibility and styled only at the frame.
 - **Focus:** 2px accent outline with 2px offset, the same ring used everywhere.
 - **Shortcut hint:** a kbd key inside the right edge of a filter input ("/").
 
@@ -223,7 +222,7 @@ Gently rounded, never soft: 8px for framed lists and panels, 5px for controls, i
 - **Changed files (Overview):** hairline-separated rows with 12px inner padding: status, path, the agent's one line on what changed, line counts.
 
 ### Navigation
-- **Sidebar items:** 14px, weight 520, muted; hover and the current item take the hover surface and ink; the current view is marked by a sliding accent tint. View numbers (1, 2) appear as kbd hints on hover.
+- **Sidebar items:** 16px, weight 520, muted; hover and the current item take the hover surface and ink; the current view is marked by a sliding accent tint. View numbers (1, 2) appear as kbd hints on hover.
 
 ### Run header
 Title, then one line of facts separated by a trailing middot (status and note, repository, files changed with line counts, observed failures in bad red, time). On phones the facts are spaced without dots.
@@ -231,10 +230,10 @@ Title, then one line of facts separated by a trailing middot (status and note, r
 To the right of the title sit the Export and Details buttons (quiet, framed, 32px; icon only on phones), then the shortcuts button.
 
 ### Overview dashboard
-No boxes, rails, chips, tables or tinted panels: type, space and hairlines carry the hierarchy, and every section has the same shape: a heading (20px/650, full ink) with a quiet count beside it, and its content under it, divided from the next section by a strong hairline (`--border-strong`) with 28px above and 32px below. Running text is 16px (`--text-read`), high contrast; small grey text is only for counts and metadata. Nothing is cut off with an ellipsis: every text is whole.
+No boxes, rails, chips, tables or tinted panels: type, space and hairlines carry the hierarchy, and every section has the same shape: a heading (24px/650, full ink) with a quiet count beside it, and its content under it, divided from the next section by a strong hairline (`--border-strong`) with 28px above and 32px below. Four sizes only: section headings 24px, area names 20px, all running text 18px (`--text-read`, high contrast), and 15px (`--text-sm`) for the small things (file names, status words, counts, Copy). Nothing is cut off with an ellipsis: every text is whole.
 - **Points:** the one list pattern: a plain bulleted (or numbered) list, one idea per bullet, capped at 84ch so lines stay readable.
-- **Summary:** the report's outcome points at lead size (17px, full ink). A one-sentence summary is the title and is not printed again. An info button says what is the agent's report and what ScribeRun observed.
-- **System impact:** one block per affected area, in the agent's order: the area's name (17px/620), a few concise technical points (what changed, then what it means), then the files to open as links. No risk or reach labels, no nested headings, nothing to expand.
+- **Summary:** the report's outcome points, at the same size as every other text (18px) in full ink. A one-sentence summary is the title and is not printed again. An info button says what is the agent's report and what ScribeRun observed.
+- **System impact:** one block per affected area, in the agent's order: the area's name (20px/620), a few concise technical points (what changed, then what it means), then the files to open as links. No risk or reach labels, no nested headings, nothing to expand.
 - **Next steps:** a numbered list of what the developer has to do; routine steps (commit, review, continue) are never listed. No checkboxes. A command in backticks is shown as code in a frame with its own Copy button (a span of more than one word, or an assignment); a name or a file is plain code. Hidden when empty.
 - **Caveats and limitations:** separate from Next steps: test commands that failed or could not run with no later run shown to cover them (marked Observed, full command), an abnormal ending, the agent's own verdict, checks it reports as failed, work it did not finish, then its stated limitations in its order. Statements, never orders. The first six show; the rest are one control away ("Show N more"). Hidden when empty.
 - **Changed files:** every changed file: Added / Modified / Deleted (the word, Added in the ok colour and Deleted in the bad colour), the path, the agent's one line on what changed in it, fixed-width line counts; the row links to the file in Files. A file whose note has no `change` says "No explanation of what changed"; its responsibility is never put in the place of that.
@@ -259,9 +258,9 @@ The default list is only the files this run changed, with their count; the left 
 When the agent gave files a functional group, a two-way segmented control ("Folders" / "By function") with an info button sits under the filter; files without a group are listed under "Not grouped", so every changed file is in both views. Truncated names show the full path in a tooltip. On wide screens the sidebar can be dragged wider (or set with the arrow keys on its edge); double-click resets it.
 
 ### A file
-The sticky header (name, path, observed change, pager), then two major sections under the same 17px heading row, separated by a strong divider: **Explanation** and **Code diff**. The whole explanation (responsibility, what changed, why, logic changes, what to check and related files) opens and closes with one full-width control (also `e`); it starts open and the choice is kept from file to file. Closed, the row says what it holds.
+The sticky header (name, path, observed change, pager), then two major sections under the same 24px heading row, separated by a strong divider: **Explanation** and **Code diff**. The whole explanation (responsibility, what changed, why, logic changes, what to check and related files) opens and closes with one full-width control (also `e`); it starts open and the choice is kept from file to file. Closed, the row says what it holds.
 
-Inside the explanation every part has the same heading: 15px, weight 620, full ink, never muted. Parts come in three blocks divided by hairlines, always in this order:
+Inside the explanation every part has the same heading: 20px, weight 620, full ink, never muted. Parts come in three blocks divided by hairlines, always in this order:
 - **Rows:** Responsibility, What changed and Why, one under another. On wide containers (760px and up) each heading sits in a 13rem label column with its content beside it; narrower, the heading sits above its content.
 - **Logic changes:** heading above, cards across the full content width so Before and After can sit side by side. Under the pair: Effect (the effect on behavior), Why and Code (the functions or classes responsible), each only when it says something the rest does not. Card titles are 15px at weight 540, one step below the heading; "Show in diff" follows the title on the same line, never pushed to the far edge.
 - **Rows again:** What to check (only when it adds something the logic changes do not say), then Related files: files this one really works with, each with what passes between them. Sharing an operation does not make two files related.

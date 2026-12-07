@@ -140,7 +140,7 @@ function Workspace({ run, route, title }: { run: RunDetail; route: Route; title:
     <>
       <ViewNav runId={run.run_id} view={view} counts={counts} onFiles={setFilesSlot} />
       {source.export && <ExportBanner info={source.export} run={run} />}
-      <div className="run-head">
+      <div className={`run-head${view === "overview" ? " run-head--sticky" : ""}`}>
         <div className="run-head__text">
           <h1 className="page-title run-head__title">{title}</h1>
           <p className="run-head__meta" aria-label="Run status">
