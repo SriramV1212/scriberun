@@ -9,7 +9,7 @@ from uuid import UUID
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
-from scriberun.api.db import RunRepositoryConflict, _required, upsert_repository
+from scriberun.api.db import RunRepositoryConflict, _required, get_run, upsert_repository
 from scriberun.monitor_schemas import (
     ChangeSnapshot,
     EventSubmission,
@@ -272,6 +272,34 @@ def list_files(conn: Connection[Row], run_id: UUID) -> tuple[list[Row], Row] | N
         (run_id,),
     ).fetchall()
     return rows, head
+
+
+def read_bundle(
+    conn: Connection[Row], run_id: UUID
+) -> tuple[Row, tuple[list[Row], int], tuple[list[Row], Row], list[Row]] | None:
+    """A run with its events, changed files and diffs, all from one point in time.
+
+    A separate query for each part would let a live run change in between (an event that is not
+    counted yet, a file whose diff differs from its listed line counts). One repeatable-read,
+    read-only transaction takes a single snapshot of the database for all of them. Returns None if
+    there is no such run.
+    """
+    with conn.transaction():
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        run = get_run(conn, run_id)
+        events = list_events(conn, run_id, MAX_EVENTS_PER_RUN)
+        files = list_files(conn, run_id)
+        diffs = conn.execute(
+            """
+            SELECT path, change_type, content, diff, additions, deletions, diff_truncated,
+                   updated_at
+            FROM file_changes WHERE run_id = %s AND diff IS NOT NULL ORDER BY path
+            """,
+            (run_id,),
+        ).fetchall()
+    if run is None or events is None or files is None:
+        return None
+    return run, events, files, diffs
 
 
 def get_file(conn: Connection[Row], run_id: UUID, path: str) -> Row | None:

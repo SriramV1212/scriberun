@@ -227,6 +227,8 @@ Gently rounded, never soft: 8px for framed lists and panels, 5px for controls, i
 ### Run header
 Title, then one line of facts separated by a trailing middot (status and note, repository, files changed with line counts, observed failures in bad red, time). On phones the facts are spaced without dots.
 
+To the right of the title sit the Export and Details buttons (quiet, framed, 32px; icon only on phones), then the shortcuts button.
+
 ### Overview dashboard
 - **Summary:** one bullet per outcome (the report's sentences). A summary that the title already says is not repeated; an empty Summary heading is never shown.
 - **Action required / High risk / Concerns and limitations:** framed panels in the column beside the summary. Action required (warning tint) lists failed test runs (marked Observed), checks the agent reports as failed and unfinished work first, then the steps the report asks for; routine steps (commit, review, continue) are never listed. High risk (bad tint) names each high-risk impact in one line and links to its card. Concerns stays neutral: an abnormal ending, the agent's own verdict, limitations, and what the change relies on.
@@ -239,6 +241,12 @@ Title, then one line of facts separated by a trailing middot (status and note, r
 
 ### Details panel
 A right-side panel (up to 820px) over a dimmed page, opened by the header's Details button or `d`, closed by Escape, the close button or a click outside; focus stays inside while open and returns afterwards. It holds the prompt, tests and checks, the activity log, decisions, run metadata, token usage and the raw report, in that order, divided by hairlines. Its state is in the URL (`?details=1`).
+
+### Export dialog
+A small centered dialog (up to 560px) over the same dimmed page as the Details panel, opened by the header's Export button; Escape, Cancel, the close button or a click outside close it, focus stays inside and returns to Export. It opens with a two-way segmented control for the format (Markdown, Interactive HTML), then one sentence about what that file is and that nothing is uploaded, two checkboxes with a muted hint each ("Include the agent's analysis", on; "Include the activity log, shell commands and local paths", off), a warning notice (warning tint, full-ink text) saying the prompt, the captured diffs and the agent's analysis are copied as they are and can contain sensitive code, credentials, commands or local paths whichever options are chosen, and a footer with the estimated size (and, for Markdown, tokens) and Download ("Download Markdown" or "Download HTML"). The run is read once when the dialog opens; changing an option or the format rebuilds the file without another request for the run. The HTML format also fetches the viewer page once, when first chosen. Download stays disabled until everything it needs has loaded, and a failed load is stated in the dialog.
+
+### Saved copy (export viewer)
+The exported HTML file is the same application, so every view, token and component above applies unchanged. What differs is only what a copy cannot do. A **banner** is the first element on the page: a quiet framed strip with "Saved copy" in accent weight, when it was exported, that it does not update and holds only this run, and a second muted line naming what was left out. It keeps the same right-hand clearance as the run header so it never runs under the shortcuts button. There is no Runs link, no Export button and no live updating; a run that was still going shows "In progress when exported" instead of "Running"; a copy without the agent's analysis shows "Analysis not included" and says so in place of a missing report; a copy without the activity log says so in the Details panel. Links to earlier runs of the session are not shown.
 
 ### Info buttons
 Background that helps but is not needed to act (where a summary comes from, what "changed in this run" means) sits behind a small "i" button next to the heading it explains. It opens on click, tap or keyboard, never on hover alone, and closes with Escape or a click elsewhere. Messages about the current state stay visible and short.

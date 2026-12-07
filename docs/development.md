@@ -20,10 +20,21 @@ SCRIBERUN_REQUIRE_DB=1 uv run pytest
 cd frontend && npm run typecheck && npm test && npm run build
 ```
 
+The frontend tests include one that opens the built export viewer from a file in headless Chrome
+with the network blocked. It needs Chrome or Chromium (set `CHROME_PATH`, or have Google Chrome, a
+Chromium or a Playwright browser installed) and is skipped without one. Set
+`SCRIBERUN_REQUIRE_BROWSER=1` to make a missing browser a failure, as in CI.
+
 ## Running the frontend
 
 `cd frontend && npm run dev` starts a development server with hot reload. It forwards `/api`
 requests to the API at `127.0.0.1:8000`, so keep `docker compose up -d` running alongside it.
+
+`npm run build` makes two files in `frontend/dist`: the dashboard, and `viewer.html`, the same
+application as one HTML file with its code and styles inlined. The Export dialog fetches
+`viewer.html`, puts the run into its data element and downloads the result. At startup the
+application reads that element: when it holds a run it answers from it (`RunSource` in
+`src/source.ts`) and makes no request, otherwise it uses the local API as usual.
 
 After frontend changes, rebuild the image to see them at <http://localhost:8000>:
 

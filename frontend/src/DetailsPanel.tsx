@@ -5,9 +5,11 @@
  * page, keeps focus inside while open, and closes with Escape, the close button or a click
  * outside, returning focus to where it was.
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { ActivityLog, TestDetails } from "./Checks";
 import { formatAbsolute, formatDuration, stateLabel } from "./format";
+import { useModal } from "./hooks";
+import { useExportInfo } from "./source";
 import { type ObservedChecks } from "./report";
 import { UsageSection } from "./Usage";
 import { Disclosure } from "./ui";
@@ -57,9 +59,11 @@ function RunDetails({ run }: { run: RunDetail }) {
   return (
     <dl className="meta" aria-label="Run details">
       <Meta label="Repository">{run.repository.name}</Meta>
-      <Meta label="Path">
-        <code>{run.repository.path}</code>
-      </Meta>
+      {run.repository.path && (
+        <Meta label="Path">
+          <code>{run.repository.path}</code>
+        </Meta>
+      )}
       <Meta label="Run ID">
         <code>{run.run_id}</code>
       </Meta>
@@ -94,8 +98,6 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-const FOCUSABLE = 'a[href], button:not([disabled]), input, select, textarea, [tabindex]:not([tabindex="-1"])';
-
 export function DetailsPanel({
   run,
   events,
@@ -111,38 +113,11 @@ export function DetailsPanel({
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const report = run.report;
+  // A saved copy never updates, and one that left the activity out holds only the test results.
+  const exported = useExportInfo();
+  const activityLeftOut = exported?.options.activity === false;
 
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    panelRef.current?.focus();
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        onClose();
-        return;
-      }
-      if (event.key !== "Tab" || !panelRef.current) return;
-      // Keep Tab inside the panel while it is open.
-      const items = [...panelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.offsetParent !== null || el === document.activeElement);
-      if (items.length === 0) return;
-      const first = items[0];
-      const last = items[items.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener("keydown", onKey);
-    document.body.classList.add("has-panel");
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.body.classList.remove("has-panel");
-      previous?.focus?.();
-    };
-  }, [onClose]);
+  useModal(panelRef, onClose);
 
   return (
     <div className="details-layer">
@@ -169,7 +144,14 @@ export function DetailsPanel({
           </Part>
           {run.state !== "unobserved" && (
             <Part title="Activity">
-              <ActivityLog events={events} error={eventsError} live={run.state === "running"} />
+              {activityLeftOut ? (
+                <p className="quiet">
+                  The activity log, the shell commands and the repository's location on the exporting machine were left out of this export.
+                  The test results above are kept, without their command text.
+                </p>
+              ) : (
+                <ActivityLog events={events} error={eventsError} live={run.state === "running" && !exported} />
+              )}
             </Part>
           )}
           {report && report.decisions.length > 0 && (

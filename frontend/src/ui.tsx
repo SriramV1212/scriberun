@@ -49,9 +49,16 @@ export interface RunStatusInfo {
  * agent's outcome is, or "Analysis unavailable" without a report. "Stopped" is the normal end and
  * is never shown; an abnormal ending is added as a note.
  */
-export function runStatusOf(run: Pick<RunSummary, "state" | "report_status" | "task_status"> & { stop_reason?: string | null }): RunStatusInfo {
+export function runStatusOf(
+  run: Pick<RunSummary, "state" | "report_status" | "task_status"> & { stop_reason?: string | null },
+  options: { analysisLeftOut?: boolean; snapshot?: boolean } = {},
+): RunStatusInfo {
   const observed = stateNote(run.state, run.stop_reason ?? null);
   const note = ABNORMAL_STATES.has(run.state) ? stateLabel(run.state) : run.state === "unobserved" ? "Report only" : null;
+  if (run.state === "running" && options.snapshot) {
+    // A saved copy of a run that had not finished: it will never update.
+    return { label: "In progress when exported", tone: "neutral", note: null, hint: "The run was still in progress when this copy was made, so it shows the run only up to then." };
+  }
   if (run.state === "running") {
     return {
       label: "Running",
@@ -59,6 +66,9 @@ export function runStatusOf(run: Pick<RunSummary, "state" | "report_status" | "t
       note: null,
       hint: `${observed}${run.report_status === "missing" ? " The agent has not reported yet." : ""}`,
     };
+  }
+  if (options.analysisLeftOut) {
+    return { label: "Analysis not included", tone: "neutral", note, hint: `The agent's analysis was left out of this export. ${observed}` };
   }
   if (run.report_status === "missing") {
     return { label: "Analysis unavailable", tone: "warn", note, hint: `The agent sent no report. ${observed}` };
@@ -228,7 +238,7 @@ export function Notice({
   role,
   children,
 }: {
-  tone: "error" | "info";
+  tone: "error" | "info" | "warn";
   role?: "alert" | "status";
   children: ReactNode;
 }) {

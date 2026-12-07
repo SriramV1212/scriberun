@@ -211,6 +211,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="file change not found")
         return models.FileDiff(**row)
 
+    @app.get("/api/runs/{run_id}/bundle")
+    def run_bundle(run_id: UUID, request: Request) -> models.RunBundle:
+        """The whole run in one consistent read, for exports. The dashboard never calls this."""
+        with pool_of(request).connection() as conn:
+            rows = monitor_db.read_bundle(conn, run_id)
+        if rows is None:
+            raise HTTPException(status_code=404, detail="run not found")
+        run, (event_rows, event_total), (file_rows, head), diff_rows = rows
+        return models.RunBundle(
+            # Development token metrics are not part of an export.
+            run=models.RunDetail.from_row(run, dev_metrics=False),
+            events=models.EventList(
+                events=[models.EventOut.from_row(r) for r in event_rows], total=event_total
+            ),
+            files=models.FileList(
+                files=[models.FileOut(**r) for r in file_rows],
+                total_changed=head["changes_total"],
+                truncated=head["changes_truncated"],
+                taken_at=head["snapshot_at"],
+            ),
+            diffs={r["path"]: models.FileDiff(**r) for r in diff_rows},
+        )
+
     _mount_spa(app, settings)
     return app
 

@@ -91,3 +91,46 @@ export function useMediaQuery(query: string): boolean {
   }, [query]);
   return matches;
 }
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input, select, textarea, [tabindex]:not([tabindex="-1"])';
+
+/**
+ * What every modal panel needs: focus moves into it and returns to where it was, Tab stays inside,
+ * Escape closes it, and the page behind does not scroll or take the arrow-key shortcuts.
+ */
+export function useModal(panel: React.RefObject<HTMLElement | null>, onClose: () => void) {
+  // The caller may pass a new function on every render (a live page re-renders every poll); that
+  // must not move focus, so the latest one is read when needed instead of restarting the effect.
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    panel.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        close.current();
+        return;
+      }
+      if (event.key !== "Tab" || !panel.current) return;
+      const items = [...panel.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.offsetParent !== null || el === document.activeElement);
+      if (items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    document.body.classList.add("has-panel");
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.classList.remove("has-panel");
+      previous?.focus?.();
+    };
+  }, [panel]);
+}

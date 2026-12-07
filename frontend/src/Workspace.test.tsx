@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { buildTree, flattenTree } from "./Files";
+import { embeddedBundle } from "./embed";
+import { bundleOf } from "./test-bundles";
 import {
   asDetail,
   changeOf,
@@ -1511,6 +1513,210 @@ describe("changes view", () => {
     window.location.hash = `#/runs/${RUN_ID}/files`;
     render(<App />);
     expect(await screen.findByText(/Cannot load changed files/)).toBeInTheDocument();
+  });
+});
+
+describe("export", () => {
+  const bundleUrl = `/api/runs/${RUN_ID}/bundle`;
+  const exportButton = () => screen.getByRole("button", { name: "Export" });
+
+  /** Capture what a download would save: its file name and its text. */
+  function captureDownload() {
+    const saved: { name: string; blob: Blob }[] = [];
+    Object.assign(URL, { createObjectURL: (blob: Blob) => (saved.push({ name: "", blob }), "blob:test"), revokeObjectURL: () => {} });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      saved[saved.length - 1].name = this.download;
+    });
+    return { saved, restore: () => click.mockRestore() };
+  }
+  const textOf = (blob: Blob) =>
+    new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.readAsText(blob);
+    });
+
+  it("is not fetched while the run is open: the live view never asks for a bundle", async () => {
+    const fetchMock = await openRun(standardRoutes(reported(), { [bundleUrl]: bundleOf() }));
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/bundle"))).toBe(false);
+  });
+
+  it("reads the run once, offers the options with the agent's analysis on and the activity off, and warns", async () => {
+    const user = userEvent.setup();
+    const fetchMock = await openRun(standardRoutes(reported(), { [bundleUrl]: bundleOf() }));
+    await user.click(exportButton());
+    const dialog = await screen.findByRole("dialog", { name: "Export this run" });
+    expect(within(dialog).getByRole("checkbox", { name: /Include the agent's analysis/ })).toBeChecked();
+    expect(within(dialog).getByRole("checkbox", { name: /Include the activity log, shell commands and local paths/ })).not.toBeChecked();
+    expect(within(dialog).getByText(/captured diffs of the changed files/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/whichever options you choose/)).toBeInTheDocument();
+    expect(await within(dialog).findByText(/About .* tokens/)).toBeInTheDocument();
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/bundle"))).toHaveLength(1);
+  });
+
+  it("changes the size with the options without another request", async () => {
+    const user = userEvent.setup();
+    const fetchMock = await openRun(standardRoutes(reported(), { [bundleUrl]: bundleOf() }));
+    await user.click(exportButton());
+    const dialog = await screen.findByRole("dialog");
+    const size = await within(dialog).findByRole("status");
+    await waitFor(() => expect(size).toHaveTextContent(/About/));
+    const withAnalysis = size.textContent;
+    await user.click(within(dialog).getByRole("checkbox", { name: /Include the agent's analysis/ }));
+    await waitFor(() => expect(size.textContent).not.toBe(withAnalysis));
+    await user.click(within(dialog).getByRole("checkbox", { name: /Include the activity log/ }));
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/bundle"))).toHaveLength(1);
+  });
+
+  it("downloads a Markdown file named for the run, leaving the activity out by default", async () => {
+    const user = userEvent.setup();
+    await openRun(standardRoutes(reported(), { [bundleUrl]: bundleOf() }));
+    const { saved, restore } = captureDownload();
+    await user.click(exportButton());
+    const dialog = await screen.findByRole("dialog");
+    const download = within(dialog).getByRole("button", { name: "Download Markdown" });
+    await waitFor(() => expect(download).toBeEnabled());
+    await user.click(download);
+    expect(saved).toHaveLength(1);
+    expect(saved[0].name).toBe("scriberun-sample-repo-reject-empty-names-33333333.md");
+    const text = await textOf(saved[0].blob);
+    expect(text).toContain("## Prompt · observed by ScribeRun");
+    expect(text).toContain("## Agent report · reported by the agent, not verified");
+    expect(text).not.toContain("/work/sample-repo");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    restore();
+  });
+
+  it("exports for an independent review without the analysis when asked", async () => {
+    const user = userEvent.setup();
+    await openRun(standardRoutes(reported(), { [bundleUrl]: bundleOf() }));
+    const { saved, restore } = captureDownload();
+    await user.click(exportButton());
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("checkbox", { name: /Include the agent's analysis/ }));
+    const download = within(dialog).getByRole("button", { name: "Download Markdown" });
+    await waitFor(() => expect(download).toBeEnabled());
+    await user.click(download);
+    const text = await textOf(saved[0].blob);
+    expect(text).not.toContain("Agent report");
+    expect(text).not.toContain("Reported by the agent");
+    expect(text).toContain("```diff");
+    restore();
+  });
+
+  it("closes with Escape or Cancel and returns to the Export button", async () => {
+    const user = userEvent.setup();
+    await openRun(standardRoutes(reported(), { [bundleUrl]: bundleOf() }));
+    await user.click(exportButton());
+    await screen.findByRole("dialog");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(exportButton()).toHaveFocus();
+    await user.click(exportButton());
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  describe("as interactive HTML", () => {
+    const TEMPLATE = '<!doctype html><html><head><script id="scriberun-data" type="application/json"></script></head><body></body></html>';
+    const viewerUrl = "viewer.html";
+    const withViewer = () => standardRoutes(reported(), { [bundleUrl]: bundleOf(), [viewerUrl]: TEMPLATE });
+    const chooseHtml = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(exportButton());
+      const dialog = await screen.findByRole("dialog");
+      await user.click(within(dialog).getByRole("button", { name: "Interactive HTML" }));
+      return dialog;
+    };
+    const savedBundle = async (blob: Blob) => embeddedBundle(new DOMParser().parseFromString(await textOf(blob), "text/html"));
+
+    it("fetches the viewer page only when HTML is chosen, and only once", async () => {
+      const user = userEvent.setup();
+      const fetchMock = await openRun(withViewer());
+      const viewerCalls = () => fetchMock.mock.calls.filter(([url]) => String(url) === viewerUrl).length;
+      await user.click(exportButton());
+      const dialog = await screen.findByRole("dialog");
+      await within(dialog).findByText(/About .* tokens/);
+      expect(within(dialog).getByRole("button", { name: "Markdown" })).toHaveAttribute("aria-pressed", "true");
+      expect(viewerCalls()).toBe(0);
+      await user.click(within(dialog).getByRole("button", { name: "Interactive HTML" }));
+      await waitFor(() => expect(within(dialog).getByRole("button", { name: "Download HTML" })).toBeEnabled());
+      await user.click(within(dialog).getByRole("button", { name: "Markdown" }));
+      await user.click(within(dialog).getByRole("button", { name: "Interactive HTML" }));
+      expect(viewerCalls()).toBe(1);
+      expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/bundle"))).toHaveLength(1);
+      // The request must not be cancelled by the dialog's own state changes (a real browser would obey).
+      const [, init] = fetchMock.mock.calls.find(([url]) => String(url) === viewerUrl) as unknown as [string, RequestInit];
+      expect(init.signal?.aborted).toBe(false);
+    });
+
+    it("downloads one HTML file named for the run, holding the run with the default options", async () => {
+      const user = userEvent.setup();
+      await openRun(withViewer());
+      const { saved, restore } = captureDownload();
+      const dialog = await chooseHtml(user);
+      const download = within(dialog).getByRole("button", { name: "Download HTML" });
+      await waitFor(() => expect(download).toBeEnabled());
+      expect(within(dialog).getByRole("status")).toHaveTextContent(/^About \d+ B$|^About \d+ KB$/);
+      await user.click(download);
+      expect(saved).toHaveLength(1);
+      expect(saved[0].name).toBe("scriberun-sample-repo-reject-empty-names-33333333.html");
+      expect(saved[0].blob.type).toBe("text/html;charset=utf-8");
+      const embedded = await savedBundle(saved[0].blob);
+      expect(embedded?.run.report?.title).toBe("Reject empty names");
+      // The activity is left out by default, from the data itself.
+      expect(embedded?.run.repository.path).toBe("");
+      expect(embedded?.export?.options).toEqual({ analysis: true, activity: false });
+      expect(embedded?.events.events.every((event) => event.summary.startsWith("(command not included"))).toBe(true);
+      expect(Object.keys(embedded?.diffs ?? {})).toContain("greeter.py");
+      restore();
+    });
+
+    it("leaves out what the options say, from the embedded data", async () => {
+      const user = userEvent.setup();
+      await openRun(withViewer());
+      const { saved, restore } = captureDownload();
+      const dialog = await chooseHtml(user);
+      await user.click(within(dialog).getByRole("checkbox", { name: /Include the agent's analysis/ }));
+      await user.click(within(dialog).getByRole("checkbox", { name: /Include the activity log/ }));
+      const download = within(dialog).getByRole("button", { name: "Download HTML" });
+      await waitFor(() => expect(download).toBeEnabled());
+      await user.click(download);
+      const embedded = await savedBundle(saved[0].blob);
+      expect(embedded?.run.report).toBeNull();
+      expect(embedded?.run.summary).toBeNull();
+      expect(embedded?.run.repository.path).toBe("/work/sample-repo");
+      expect(embedded?.events.events.some((event) => event.summary === "Edit greeter.py")).toBe(true);
+      expect(embedded?.export?.options).toEqual({ analysis: false, activity: true });
+      restore();
+    });
+
+    it("says when the viewer page is not available, and still offers Markdown", async () => {
+      const user = userEvent.setup();
+      await openRun(standardRoutes(reported(), { [bundleUrl]: bundleOf() }));
+      const dialog = await chooseHtml(user);
+      expect(await within(dialog).findByText(/Cannot prepare the export: viewer\.html returned HTTP 404/)).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Download HTML" })).toBeDisabled();
+      await user.click(within(dialog).getByRole("button", { name: "Markdown" }));
+      expect(await within(dialog).findByRole("button", { name: "Download Markdown" })).toBeEnabled();
+      expect(within(dialog).queryByText(/Cannot prepare/)).toBeNull();
+    });
+
+    it("refuses a page that is not the built viewer", async () => {
+      const user = userEvent.setup();
+      await openRun(standardRoutes(reported(), { [bundleUrl]: bundleOf(), [viewerUrl]: "<html><body>the dashboard</body></html>" }));
+      const dialog = await chooseHtml(user);
+      expect(await within(dialog).findByText(/not the built export viewer/)).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Download HTML" })).toBeDisabled();
+    });
+  });
+
+  it("says when the run cannot be read and offers no download", async () => {
+    const user = userEvent.setup();
+    await openRun(standardRoutes(reported()));
+    await user.click(exportButton());
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText(/Cannot prepare the export/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Download Markdown" })).toBeDisabled();
   });
 });
 
