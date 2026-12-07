@@ -2932,13 +2932,15 @@ ol.points {
   overflow-wrap: anywhere;
   text-wrap: pretty;
 }
-.logic__why {
+/* Effect, Why and Code under the comparison: a label in full ink, the text a step quieter. */
+.logic__meta {
   max-width: 76ch;
   margin-top: var(--space-3);
-  color: var(--fg-muted);
+  color: var(--fg-body);
+  overflow-wrap: anywhere;
   text-wrap: pretty;
 }
-.logic__why-label {
+.logic__meta-label {
   color: var(--fg);
   font-weight: 600;
 }

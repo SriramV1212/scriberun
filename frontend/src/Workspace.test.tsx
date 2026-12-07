@@ -802,13 +802,14 @@ describe("files view with the agent's explanations", () => {
     expect(within(region).queryByRole("heading", { name: "Explanation" })).toBeNull();
     // Full-width sections under their headings, always in this order. Concerns are not repeated here.
     const headings = within(region).getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
-    expect(headings).toEqual(["Responsibility", "What changed", "Why", "Logic changes", "Related files"]);
+    expect(headings).toEqual(["Responsibility", "What changed", "Why", "Logic changes", "What to check", "Related files"]);
     expect(region).not.toHaveTextContent("Watch for");
     expect(region).not.toHaveTextContent("Callers now get an exception");
     const part = (name: string) => within(region).getByRole("region", { name });
     expect(part("Responsibility")).toHaveTextContent("Builds greeting strings.");
     expect(part("What changed")).toHaveTextContent("greet() rejects empty names.");
     expect(part("Why")).toHaveTextContent("Empty names produced a broken greeting.");
+    expect(part("What to check")).toHaveTextContent("Check every caller handles ValueError.");
 
     // A change to behavior is open on arrival: before and after side by side.
     const first = item("Empty names are rejected");
@@ -835,6 +836,44 @@ describe("files view with the agent's explanations", () => {
     expect(within(observed).getByRole("heading", { name: "Code diff" })).toBeInTheDocument();
     expect(within(observed).queryByText("Observed")).toBeNull();
     expect(await within(observed).findByRole("group", { name: "Diff of greeter.py" })).toBeInTheDocument();
+  });
+
+  it("shows the effect on behavior and the code responsible in each logic change", async () => {
+    await openRun(standardRoutes(run), "files", "?file=greeter.py");
+    const first = item("Empty names are rejected");
+    expect(first).toHaveTextContent("Effect: Callers that passed '' now get an exception.");
+    expect(first).toHaveTextContent("Code: greet");
+    expect(first.querySelector(".logic__meta code")).toHaveTextContent("greet");
+    // A change that says nothing about effect or code shows neither label.
+    await userEvent.click(toggleOf("A trailing line is added"));
+    expect(item("A trailing line is added")).not.toHaveTextContent("Effect:");
+    expect(item("A trailing line is added")).not.toHaveTextContent("Code:");
+  });
+
+  it("says each thing once: a part that repeats an earlier one is left out", async () => {
+    const repeated = structuredClone(run);
+    const note = repeated.report!.file_notes[0];
+    note.role = "Builds greeting strings.";
+    note.change = "Builds greeting strings.";
+    note.why = "Builds greeting strings";
+    note.review = "Callers that passed '' now get an exception.";
+    await openRun(standardRoutes(repeated), "files", "?file=greeter.py");
+    const headings = within(explanation()).getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+    // Neither the change nor the reason adds anything to the responsibility, and the check is already the effect.
+    expect(headings).toEqual(["Responsibility", "Logic changes", "Related files"]);
+    // The effect itself is still shown where it belongs.
+    expect(item("Empty names are rejected")).toHaveTextContent("Effect: Callers that passed '' now get an exception.");
+  });
+
+  it("relates a file only to files it really works with, never to files that merely share an operation", async () => {
+    const shared = structuredClone(run);
+    shared.report!.operations = [
+      { id: "op-1", title: "Greet a user", summary: "s", why: null, trigger: null, before: [], after: [], flow: [], node_ids: [], paths: ["greeter.py", "old/legacy.py"], uncertainties: [] },
+    ];
+    await openRun(standardRoutes(shared), "files", "?file=greeter.py");
+    const related = within(explanation()).getByRole("list", { name: "Related files" });
+    expect(within(related).getAllByRole("button").map((b) => b.textContent)).toEqual(["cli.py", "test_greeter.py", "usage.md"]);
+    expect(related).not.toHaveTextContent("legacy.py");
   });
 
   it("collapses and expands every logic change from the heading, its label following the state", async () => {

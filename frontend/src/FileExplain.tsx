@@ -14,8 +14,16 @@ import type { ChangedFile, ChangeType, ContextFile } from "./types";
 /** How many related files show before the rest are folded away. */
 const RELATED_SHOWN = 5;
 
-const same = (a: string | null | undefined, b: string | null | undefined) =>
-  Boolean(a && b) && a!.trim().toLowerCase().replace(/\.$/, "") === b!.trim().toLowerCase().replace(/\.$/, "");
+const words = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/**
+ * Whether a text only says what one of the others already says (its words are contained in
+ * theirs). Each fact is shown once: a later part that repeats an earlier one is left out.
+ */
+export function repeats(text: string, others: (string | null | undefined)[]): boolean {
+  const mine = words(text);
+  return mine === "" || others.some((other) => other != null && words(other).includes(mine));
+}
 
 // -------------------------------------------------------------------------------------------------
 // Text
@@ -163,7 +171,10 @@ function LogicItem({
 }) {
   const panel = `logic-panel-${i}`;
   const hasBefore = Boolean(change.before) && changeType !== "added";
-  const why = change.why && !same(change.why, fileWhy) ? change.why : null;
+  // What is said once is not said again: the file's own reason, or the comparison above.
+  const said = [fileWhy, change.after, change.before];
+  const why = change.why && !repeats(change.why, said) ? change.why : null;
+  const effect = change.consequences && !repeats(change.consequences, [...said, change.why]) ? change.consequences : null;
   return (
     <li id={`logic-${i}`} className={`logic__item${active ? " logic__item--active" : ""}`}>
       <div className="logic__head">
@@ -200,9 +211,25 @@ function LogicItem({
             <RichText text={change.after} />
           </p>
         )}
+        {effect && (
+          <p className="logic__meta">
+            <span className="logic__meta-label">Effect:</span> <RichText text={effect} />
+          </p>
+        )}
         {why && (
-          <p className="logic__why">
-            <span className="logic__why-label">Why:</span> <RichText text={why} />
+          <p className="logic__meta">
+            <span className="logic__meta-label">Why:</span> <RichText text={why} />
+          </p>
+        )}
+        {change.symbols.length > 0 && (
+          <p className="logic__meta logic__code">
+            <span className="logic__meta-label">Code:</span>{" "}
+            {change.symbols.map((symbol, k) => (
+              <span key={k}>
+                {k > 0 && ", "}
+                <code>{symbol}</code>
+              </span>
+            ))}
           </p>
         )}
       </div>
@@ -386,6 +413,14 @@ export function FileExplain({
   const allClosed = changes.every((_, i) => !opened.has(i));
   const changeType = file?.change_type ?? null;
   const fromComponents = changes.length > 0 && changes[0].from === "component";
+  // Each part says what the ones before it do not.
+  const role = note?.role ?? "";
+  const change = note?.change && !repeats(note.change, [role]) ? note.change : null;
+  const why = note?.why && !repeats(note.why, [role, note.change]) ? note.why : null;
+  const review =
+    note?.review && !repeats(note.review, [role, note.change, note.why, ...changes.flatMap((c) => [c.after, c.why, c.consequences])])
+      ? note.review
+      : null;
 
   return (
     <section className="explain" id={id} aria-label="Agent's explanation of this file">
@@ -395,14 +430,14 @@ export function FileExplain({
           <Part title={changeType === "deleted" ? "Was responsible for" : "Responsibility"} row>
             <Prose text={note.role} />
           </Part>
-          {note.change && (
+          {change && (
             <Part title="What changed" row>
-              <Prose text={note.change} list />
+              <Prose text={change} list />
             </Part>
           )}
-          {note.why && (
+          {why && (
             <Part title={WHY_TITLE[changeType ?? "modified"]} row>
-              <Prose text={note.why} />
+              <Prose text={why} />
             </Part>
           )}
         </div>
@@ -432,8 +467,13 @@ export function FileExplain({
           />
         </Part>
       )}
-      {fileLinks(path, index).length > 0 && (
+      {(review || fileLinks(path, index).length > 0) && (
         <div className="explain__rows">
+          {review && (
+            <Part title="What to check" row>
+              <Prose text={review} />
+            </Part>
+          )}
           <RelatedFiles path={path} index={index} observed={observed} onOpen={onOpen} />
         </div>
       )}

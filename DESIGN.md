@@ -259,12 +259,14 @@ The default list is only the files this run changed, with their count; the left 
 When the agent gave files a functional group, a two-way segmented control ("Folders" / "By function") with an info button sits under the filter; files without a group are listed under "Not grouped", so every changed file is in both views. Truncated names show the full path in a tooltip. On wide screens the sidebar can be dragged wider (or set with the arrow keys on its edge); double-click resets it.
 
 ### A file
-The sticky header (name, path, observed change, pager), then two major sections under the same 17px heading row, separated by a strong divider: **Explanation** and **Code diff**. The whole explanation (responsibility, what changed, why, logic changes, related files, and links to the behavioral changes on the Overview it is part of) opens and closes with one full-width control (also `e`); it starts open and the choice is kept from file to file. Closed, the row says what it holds.
+The sticky header (name, path, observed change, pager), then two major sections under the same 17px heading row, separated by a strong divider: **Explanation** and **Code diff**. The whole explanation (responsibility, what changed, why, logic changes, what to check and related files) opens and closes with one full-width control (also `e`); it starts open and the choice is kept from file to file. Closed, the row says what it holds.
 
 Inside the explanation every part has the same heading: 15px, weight 620, full ink, never muted. Parts come in three blocks divided by hairlines, always in this order:
 - **Rows:** Responsibility, What changed and Why, one under another. On wide containers (760px and up) each heading sits in a 13rem label column with its content beside it; narrower, the heading sits above its content.
-- **Logic changes:** heading above, cards across the full content width so Before and After can sit side by side. Card titles are 15px at weight 540, one step below the heading; "Show in diff" follows the title on the same line, never pushed to the far edge.
-- **Rows again:** Related files, then the behavioral changes the file is part of, as compact links to the Overview.
+- **Logic changes:** heading above, cards across the full content width so Before and After can sit side by side. Under the pair: Effect (the effect on behavior), Why and Code (the functions or classes responsible), each only when it says something the rest does not. Card titles are 15px at weight 540, one step below the heading; "Show in diff" follows the title on the same line, never pushed to the far edge.
+- **Rows again:** What to check (only when it adds something the logic changes do not say), then Related files: files this one really works with, each with what passes between them. Sharing an operation does not make two files related.
+
+Each part says what the ones before it do not: a change line, reason or check that only repeats an earlier part is left out.
 
 Prose keeps a 76ch measure everywhere (rows, card text, Why lines); only the Before/After pair and the cards themselves take more width. Once the reader is half a screen into the diff, a floating "Back to explanation" pill appears at the bottom right.
 

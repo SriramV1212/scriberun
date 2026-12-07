@@ -23,8 +23,9 @@ references between fields are checked.
 | `summary` | What was implemented or attempted |
 | `task_status` | `completed`, `incomplete`, `failed` or `unknown` |
 | `file_notes` | One for every changed file: what it does and contains, what changed and why, how significant the change is, and a group shared by related files. Minor files get a short note rather than none. The Overview lists every changed file with the one-line `change` of its note, and says so when a file has none |
-| `file_notes[].logic_changes` | Each meaningful logic change: how it worked before, how it works now, why, what to watch for, and names or code snippets to find it in the diff |
-| `file_notes[].related` | Other files it works with, and how |
+| `file_notes[].logic_changes` | Each meaningful logic change, described as a mechanism (the condition, call, state change, transaction or check): how it worked before, how it works now, the effect on behavior (`consequences`), why, and the functions responsible and code snippets to find it in the diff. Files with a meaningful change get these whatever their type, tests included |
+| `file_notes[].related` | Only files that really interact with this one, and what passes between them. Sharing an operation does not make files related |
+| `file_notes[].review` | What to check, shown only when the logic changes do not already say it |
 | `directory_notes` | What a folder is for and how it contributes |
 | `context_files` | Unchanged files the agent read that help explain the change |
 | `operations` | Application operations whose behavior changed: what changed and why, what starts them, how they worked before and now, and the flow between components. The most significant (about six) are explained in full and the rest in one line each. If a significant operation does not fit, a limitation starting "Analysis incomplete:" names it. `status` (`added` or `removed`) says an operation is new or gone; without it, an empty `before` means the earlier behavior was not reported |

@@ -134,7 +134,11 @@ class LogicChange(_Strict):
     after: Note = Field(description="How it works now.")
     why: Note | None = Field(default=None, description="Why the change was needed.")
     consequences: Note | None = Field(
-        default=None, description="What could break, or what a reviewer should check."
+        default=None,
+        description=(
+            "The effect on behavior: what callers, data or failure paths see now. Not a repeat "
+            "of after."
+        ),
     )
     symbols: list[Label] = Field(
         default_factory=list, max_length=6, description="Functions or classes involved."
@@ -147,8 +151,8 @@ class LogicChange(_Strict):
 
 
 class RelatedFile(_Strict):
-    path: RepoPath = Field(description="A file this one works with.")
-    how: Step = Field(description="How the two work together, e.g. 'sends the key it builds'.")
+    path: RepoPath = Field(description="A file this one calls, uses or is used by.")
+    how: Step = Field(description="What passes between them, e.g. 'sends the key it builds'.")
 
 
 class FileNote(_Strict):
@@ -181,8 +185,17 @@ class FileNote(_Strict):
             "Empty for cosmetic or mechanical files."
         ),
     )
-    related: list[RelatedFile] = Field(default_factory=list, max_length=8)
-    review: Note | None = Field(default=None, description="What to check here, if anything.")
+    related: list[RelatedFile] = Field(
+        default_factory=list,
+        max_length=8,
+        description=(
+            "Only files that really interact with this one, never ones that just share a change."
+        ),
+    )
+    review: Note | None = Field(
+        default=None,
+        description="What to check here, only if the logic changes do not already say it.",
+    )
 
 
 class DirectoryNote(_Strict):
