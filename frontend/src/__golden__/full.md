@@ -59,6 +59,8 @@ An exit code shows how a command ended, not that the code is correct.
 
 - **Trigger:** greet <name> on the command line
 - **Summary:** The command line greets a user by name.
+- **Before, in one line:** An empty name produced a greeting with no one in it.
+- **After, in one line:** An empty name is rejected with ValueError.
 - **Why:** An empty name produced a greeting with no one in it.
 - **Before:**
   1. greet('') returned 'Hello, !'
@@ -72,7 +74,10 @@ An exit code shows how a command ended, not that the code is correct.
 
 ### System impact
 
-- **API (high risk):** greet() can now raise. Affects: Greeting a user, `greeter.py`.
+- **API (high risk, broad reach):** greet() can now raise. Affects: Greeting a user, `greeter.py`.
+  - **Implication:** Callers that never validated names must now handle ValueError.
+  - **To check:**
+    - `greeter.py:greet`: The empty-name branch runs before any text is built.
 
 ### Review priorities
 

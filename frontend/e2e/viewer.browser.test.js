@@ -167,8 +167,8 @@ suite("the built export viewer, opened from a file with the network blocked", { 
     expect(await page.evaluate(text("h1"))).toBe("Reject empty names");
     expect(await page.evaluate(text(".export-banner"))).toContain("Saved copy");
     expect(await page.evaluate(`document.querySelector(".export-banner__left")?.textContent`)).toContain("the activity log, shell commands and local paths");
-    await page.waitFor(`document.body.textContent.includes("Behavioral changes")`, "the overview sections");
-    expect(await page.evaluate(`document.body.textContent.includes("Greeting a user")`)).toBe(true);
+    await page.waitFor(`document.body.textContent.includes("System impact")`, "the overview sections");
+    expect(await page.evaluate(`document.body.textContent.includes("Changed files")`)).toBe(true);
     // No run list, no Export; Details stays.
     expect(await page.evaluate(`[...document.querySelectorAll("a, button")].some((e) => e.textContent.trim() === "Runs" || e.getAttribute("aria-label") === "Export")`)).toBe(false);
     expect(await page.evaluate(`Boolean(document.querySelector('button[aria-label="Details"]'))`)).toBe(true);
@@ -278,7 +278,7 @@ suite("the built export viewer, opened from a file with the network blocked", { 
 
   it("shows hostile text in the heading, the Overview and the prompt without breaking the page", async () => {
     const page = await open("hostile");
-    await page.waitFor(`document.body.textContent.includes("Behavioral changes")`, "the overview");
+    await page.waitFor(`document.body.textContent.includes("System impact")`, "the overview");
     expect(await page.evaluate(text("h1"))).toContain("</script>");
     await page.evaluate(click("Details"));
     await page.waitFor(`document.querySelector('[aria-label="Prompt text"]') !== null`, "the prompt");

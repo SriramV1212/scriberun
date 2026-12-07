@@ -48,7 +48,7 @@ function firstDifference(region: string, live: string, offline: string): string 
 }
 
 const SCENARIOS: { name: string; hash: string; ready: () => Promise<unknown> }[] = [
-  { name: "the overview", hash: `#/runs/${BUNDLE_RUN_ID}`, ready: () => screen.findByRole("heading", { name: /Behavioral changes/ }) },
+  { name: "the overview", hash: `#/runs/${BUNDLE_RUN_ID}`, ready: () => screen.findByRole("heading", { name: /System impact/ }) },
   { name: "Files on the first file", hash: `#/runs/${BUNDLE_RUN_ID}/files`, ready: () => screen.findByRole("group", { name: /^Diff of / }) },
   { name: "a file with an explanation", hash: `#/runs/${BUNDLE_RUN_ID}/files?file=greeter.py`, ready: () => screen.findByRole("group", { name: "Diff of greeter.py" }) },
   { name: "a file whose diff holds code fences", hash: `#/runs/${BUNDLE_RUN_ID}/files?file=README.md`, ready: () => screen.findByRole("group", { name: "Diff of README.md" }) },

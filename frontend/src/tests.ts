@@ -11,6 +11,12 @@
  *
  * Only the stored one-line summary is available: a command cut short or spread over several lines
  * (shown ending in "…") is unclear too.
+ *
+ * Exit 126 and 127 mean the shell could not start the command (not executable, not found). The tests
+ * did not run, which is not the same as tests that ran and failed ("not_run" and "failed").
+ *
+ * A failed or not-run command is resolved only when a later passing run demonstrably covers it (see
+ * `coversEarlierRun`): another run of the same runner does not, since it may execute other tests.
  */
 import type { ActivityEvent, TestOutcome } from "./types";
 
@@ -114,9 +120,141 @@ export function testOutcomeOf(event: ActivityEvent): TestOutcome | null {
     if (!SETUP.test(segments[k])) return "unclear";
     k--;
   }
-  return tests.slice(first + 1).every(Boolean) ? "failed" : "unclear";
+  if (!tests.slice(first + 1).every(Boolean)) return "unclear";
+  return COULD_NOT_START.has(event.detail.exit_code ?? NaN) ? "not_run" : "failed";
 }
+
+/** Exit codes the shell itself gives when it cannot start a command: not executable, not found. */
+const COULD_NOT_START = new Set([126, 127]);
 
 /** The command a test run is grouped by: its text, so a repeated command counts once. */
 export const commandOf = (event: ActivityEvent) =>
   event.detail.redacted ? `test command ${event.detail.redacted.command}` : event.summary.replace(/^\$\s*/, "").trim();
+
+// -------------------------------------------------------------------------------------------------
+// When a later run covers an earlier one
+// -------------------------------------------------------------------------------------------------
+
+/** One test runner call, reduced to what decides which tests it runs and under what conditions. */
+export interface Invocation {
+  runner: string;
+  /** Variable assignments before the command, sorted, for example `CI=1 DEBUG=0`. */
+  env: string;
+  /** The directory a `cd` before it moved to, as written; empty when there was none. */
+  cwd: string;
+  /** Flags that can change which tests run or how (anything not known to be harmless). */
+  options: string[];
+  /** Files, directories and test names it was told to run. */
+  targets: string[];
+}
+
+/** Flags that change only how results are shown, never which tests run. */
+const HARMLESS_FLAG = /^(?:-q+|-v+|-s|--quiet|--verbose|--no-header|--no-color|--color(?:=.*)?|--tb=.*|-r[a-zA-Z]+|--reporter=.*|--silent|--disable-warnings)$/;
+
+/** Split on spaces outside quotes. */
+function words(text: string): string[] {
+  const out: string[] = [];
+  let current = "";
+  let quote: string | null = null;
+  for (const ch of text) {
+    if (quote) {
+      current += ch;
+      if (ch === quote) quote = null;
+    } else if (ch === "'" || ch === '"') {
+      current += ch;
+      quote = ch;
+    } else if (/\s/.test(ch)) {
+      if (current) out.push(current);
+      current = "";
+    } else current += ch;
+  }
+  if (current) out.push(current);
+  return out;
+}
+
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
+/** How the runner is named, so `uv run pytest`, `python -m pytest` and `pytest` are the same. */
+function runnerName(matched: string): string {
+  const name = matched.replace(/\s+/g, " ");
+  if (name === "pytest" || name === "py.test") return "pytest";
+  const script = /^(npm|yarn|pnpm|bun) (?:run )?(?:test|t)$/.exec(name);
+  return script ? `${script[1]} test` : name;
+}
+
+/**
+ * The test runner calls in a command line, with the directory and variables they run under; null
+ * when the text cannot be trusted (cut short, or its text was left out of an export).
+ */
+export function invocationsOf(event: ActivityEvent): Invocation[] | null {
+  if (event.detail.redacted || !event.detail.test_run) return null;
+  const text = event.summary.replace(/^\$\s*/, "");
+  if (/…\s*$/.test(text)) return null;
+  const { segments } = splitCommand(text);
+  const found: Invocation[] = [];
+  let cwd = "";
+  const exported: string[] = [];
+  for (const segment of segments) {
+    if (isTestSegment(segment)) {
+      const match = TEST_RUNNER.exec(segment)!;
+      const before = words(segment.slice(0, match.index)).filter((word) => ASSIGNMENT.test(word));
+      const after = words(segment.slice(match.index + match[0].length));
+      const runner = runnerName(match[1]);
+      // `vitest run` and `vitest` both run the tests once when not interactive.
+      if (runner === "vitest" && after[0] === "run") after.shift();
+      const flags = after.filter((word) => word.startsWith("-") && !HARMLESS_FLAG.test(word));
+      const rest = after.filter((word) => !word.startsWith("-"));
+      // A value that follows a flag (`-k name`) is part of that flag, not a target.
+      const hasValueFlag = flags.some((flag) => !flag.includes("="));
+      found.push({
+        runner,
+        env: [...exported, ...before].sort().join(" "),
+        cwd,
+        options: hasValueFlag ? [...flags, ...rest] : flags,
+        targets: hasValueFlag ? [] : rest,
+      });
+    } else {
+      const parts = words(segment);
+      if (parts[0] === "cd" && parts[1]) cwd = parts[1];
+      else if (parts[0] === "export") exported.push(...parts.slice(1).filter((word) => ASSIGNMENT.test(word)));
+    }
+  }
+  return found.length > 0 ? found : null;
+}
+
+const clean = (path: string) => path.replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
+
+/** Whether running `later` runs every test that `earlier` names. */
+function targetCovers(later: string, earlier: string): boolean {
+  const l = clean(later);
+  const e = clean(earlier);
+  if (l === e) return true;
+  if (l === "." || l === "") return !e.startsWith("/") && !e.startsWith("..");
+  return e.startsWith(`${l}/`) || e.startsWith(`${l}::`);
+}
+
+function covers(later: Invocation, earlier: Invocation): boolean {
+  if (later.runner !== earlier.runner || later.env !== earlier.env || later.cwd !== earlier.cwd) return false;
+  // With flags that can narrow or change the run, only an identical call is known to cover it.
+  if (later.options.length > 0 || earlier.options.length > 0) {
+    return later.options.join(" ") === earlier.options.join(" ") && later.targets.join(" ") === earlier.targets.join(" ");
+  }
+  // Running without targets leaves the choice of tests to configuration, so it covers only another
+  // run without targets.
+  if (earlier.targets.length === 0) return later.targets.length === 0;
+  if (later.targets.length === 0) return false;
+  return earlier.targets.every((target) => later.targets.some((wider) => targetCovers(wider, target)));
+}
+
+/**
+ * Whether a later run that passed demonstrably ran the tests an earlier run that failed (or could
+ * not start) was meant to run: the same runner, the same directory and variables, no flag that
+ * could change the selection, and the same or wider targets. Anything else, including a run with
+ * different variables or without its command text, is not shown to cover it.
+ */
+export function coversEarlierRun(later: ActivityEvent, earlier: ActivityEvent): boolean {
+  const before = invocationsOf(earlier);
+  const after = invocationsOf(later);
+  if (!before || !after) return false;
+  return before.every((call) => after.some((wider) => covers(wider, call)));
+}

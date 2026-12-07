@@ -202,8 +202,23 @@ def test_instructions_state_the_reporting_principles() -> None:
         "never only the important ones",
         "specifically even for helpers",
         "concise but meaningful",
+        "depth follows technical significance, not file type",
+        "give one to every note",
+        "the effect on behavior",
+        "never 'improved error handling'",
+        "never files that merely belong to the same change",
+        "say each thing once",
         "unchanged nodes",
         "failure paths",
+        "leave trigger out when the title already says it",
+        "only when you need them to explain significant behavior that spans several files",
+        "one short technical point per line",
+        "never a repeat of the summary",
+        "not how it was built or what you ran",
+        "most important first, one short sentence each",
+        "short and specific beats complete",
+        "every command in backticks",
+        "about fifteen words",
     ):
         assert phrase in text, phrase
 

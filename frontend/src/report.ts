@@ -5,7 +5,7 @@
  * two by path and id so the views can link to each other. Nothing here judges whether a claim is
  * true.
  */
-import { commandOf, testOutcomeOf, type TestOutcome } from "./tests";
+import { commandOf, coversEarlierRun, testOutcomeOf, type TestOutcome } from "./tests";
 import type {
   ActivityEvent,
   BehaviorChange,
@@ -159,16 +159,32 @@ export function impactsOf(report: RunReport | null): Impact[] {
     .map(({ impact }) => impact);
 }
 
+/** The files an impact names directly, through its components or through its changes. */
+export function impactPaths(impact: Impact, index: ReportIndex, behaviors: Behavior[]): string[] {
+  const paths = [
+    ...impact.paths,
+    ...impact.node_ids.flatMap((id) => {
+      const node = index.nodeById.get(id);
+      return node ? pathsOfNode(node) : [];
+    }),
+    ...impact.operation_ids.flatMap((id) => behaviors.find((b) => b.id === id)?.paths ?? []),
+  ];
+  return [...new Set(paths)];
+}
+
 // -------------------------------------------------------------------------------------------------
-// Overview dashboard
+// Behavioral changes (not shown on the Overview; used for the files an impact reaches and in exports)
 // -------------------------------------------------------------------------------------------------
 
-/** A change to how the application behaves, from either report format, for the overview. */
+/** A change to how the application behaves, from either report format. */
 export interface Behavior {
   id: string;
   title: string;
   status: "added" | "changed" | "removed" | null;
   summary: string;
+  /** One line each on how it behaved before and now; null when the report has none (older reports). */
+  beforeSummary: string | null;
+  afterSummary: string | null;
   why: string | null;
   trigger: string | null;
   before: string[];
@@ -199,6 +215,8 @@ export function behaviorsOf(report: RunReport | null, index: ReportIndex): Behav
       title: op.title,
       status: op.status ?? null,
       summary: op.summary,
+      beforeSummary: op.before_summary?.trim() || null,
+      afterSummary: op.after_summary?.trim() || null,
       why: op.why,
       trigger: op.trigger,
       before: op.before,
@@ -214,6 +232,8 @@ export function behaviorsOf(report: RunReport | null, index: ReportIndex): Behav
       title: change.title,
       status: null,
       summary: change.description,
+      beforeSummary: null,
+      afterSummary: null,
       why: null,
       trigger: null,
       before: change.before_steps,
@@ -409,17 +429,27 @@ export interface ObservedChecks {
   tests: TestRun[];
   /** The last run of each distinct test command, in order of first appearance. */
   latest: TestRun[];
-  /** Of `latest`: clearly failed, clearly passed, and the rest (unclear or interrupted). */
+  /** Of `latest`: tests that failed, passed, could not start, and the rest (unclear or interrupted). */
   failedTests: number;
   passedTests: number;
+  notRunTests: number;
   unclearTests: number;
+  /**
+   * Of `latest`, the commands whose tests failed or could not start and that no later passing run
+   * is shown to cover. Recovery is not established for these; it is not assumed either.
+   */
+  unresolved: TestRun[];
+  /** The failed or not-run commands that a later passing run demonstrably covers, with that run. */
+  resolved: { run: TestRun; by: TestRun }[];
   /** Other tool calls that failed or were interrupted. */
   errors: ActivityEvent[];
 }
 
 /**
  * The test runs among the recorded tool calls. A command run several times counts once, by its
- * last run, so a failure the agent then fixed is not reported as a failure.
+ * last run, so a failure the agent then fixed is not reported as a failure. A command whose last
+ * run failed or could not start is resolved only when a later passing run demonstrably covers it
+ * (`coversEarlierRun`): a passing run of the same runner may have run other tests.
  */
 export function observedChecks(events: ActivityEvent[]): ObservedChecks {
   const tests: TestRun[] = [];
@@ -438,12 +468,24 @@ export function observedChecks(events: ActivityEvent[]): ObservedChecks {
   const firstSeen = [...new Set(tests.map((run) => commandOf(run.event)))];
   const latest = firstSeen.map((command) => last.get(command)!);
   const count = (outcome: TestOutcome) => latest.filter((run) => run.outcome === outcome).length;
+  const unresolved: TestRun[] = [];
+  const resolved: { run: TestRun; by: TestRun }[] = [];
+  for (const run of latest) {
+    if (run.outcome !== "failed" && run.outcome !== "not_run") continue;
+    const later = tests.slice(tests.indexOf(run) + 1);
+    const by = later.find((other) => other.outcome === "passed" && coversEarlierRun(other.event, run.event));
+    if (by) resolved.push({ run, by });
+    else unresolved.push(run);
+  }
   return {
     tests,
     latest,
     failedTests: count("failed"),
     passedTests: count("passed"),
+    notRunTests: count("not_run"),
     unclearTests: count("unclear") + count("interrupted"),
+    unresolved,
+    resolved,
     errors,
   };
 }

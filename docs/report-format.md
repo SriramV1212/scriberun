@@ -22,14 +22,16 @@ references between fields are checked.
 | `title` | A short name for the task, like a pull request title (up to 100 characters). Reports without one are titled from their summary |
 | `summary` | What was implemented or attempted |
 | `task_status` | `completed`, `incomplete`, `failed` or `unknown` |
-| `file_notes` | One for every changed file: what it does and contains, what changed and why, how significant the change is, and a group shared by related files. Minor files get a short note rather than none. The Overview shows how many observed files have a note |
-| `file_notes[].logic_changes` | Each meaningful logic change: how it worked before, how it works now, why, what to watch for, and names or code snippets to find it in the diff |
-| `file_notes[].related` | Other files it works with, and how |
+| `file_notes` | One for every changed file: what it does and contains, what changed and why, how significant the change is, and a group shared by related files. Minor files get a short note rather than none. The Overview lists every changed file with the one-line `change` of its note, and says so when a file has none |
+| `file_notes[].logic_changes` | Each meaningful logic change, described as a mechanism (the condition, call, state change, transaction or check): how it worked before, how it works now, the effect on behavior (`consequences`), why, and the functions responsible and code snippets to find it in the diff. Files with a meaningful change get these whatever their type, tests included |
+| `file_notes[].related` | Only files that really interact with this one, and what passes between them. Sharing an operation does not make files related |
+| `file_notes[].review` | What to check, shown only when the logic changes do not already say it |
 | `directory_notes` | What a folder is for and how it contributes |
 | `context_files` | Unchanged files the agent read that help explain the change |
 | `operations` | Application operations whose behavior changed: what changed and why, what starts them, how they worked before and now, and the flow between components. The most significant (about six) are explained in full and the rest in one line each. If a significant operation does not fit, a limitation starting "Analysis incomplete:" names it. `status` (`added` or `removed`) says an operation is new or gone; without it, an empty `before` means the earlier behavior was not reported |
+| `operations[].before_summary`, `after_summary` | Optional one-line comparison of how the operation behaved before and now. Accepted and stored, but no longer requested from the agent or shown on the Overview |
 | `operations[].flow` | Ordered steps between components: a call, response, asynchronous hand-off, data access or failure path, with the data passed and the condition for a branch, and whether the step exists before, after or both |
-| `impacts` | Affected parts of the system, each linked to an operation, component or file. Only categories that are really affected appear (see below) |
+| `impacts` | Affected parts of the system, each linked to an operation, component or file. Only categories that are really affected appear (see below). `summary` says what changed, as short technical points one per line; optional `implication` says what it means for callers, operators or data. `high` is the risk to correctness, security or data. Optional `reach` (`local` or `broad`) and `checks` are accepted and stored but no longer requested or shown |
 | `review_guide.items` | What to review first: a descriptive title, why it matters, what to check, where, and whether it is high priority |
 | `review_guide.next_actions` | What is left for the developer to do |
 | `nodes` | Components (functions, classes, modules, services) that operations, impacts and flows refer to, and whether the run added, changed or removed them |

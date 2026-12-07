@@ -1,7 +1,6 @@
 /**
  * The agent's explanation of one file, above its diff, as full-width sections in a fixed order:
- * Responsibility, What changed, Why, Logic changes, Related files and links to the behavioral
- * changes on the overview that this file is part of. Each logic change opens and
+ * Responsibility, What changed, Why, Logic changes and Related files. Each logic change opens and
  * closes with its chevron, shows how the code behaved before and after side by side, and has one
  * navigation action, "Show in diff", which highlights the lines it describes. The number before
  * its title is repeated in the diff's gutter. Everything here comes from the agent's report and is
@@ -9,15 +8,22 @@
  */
 import { useState, type ReactNode } from "react";
 import type { Location } from "./diff";
-import { fileLinks, type Behavior, type Explained, type ReportIndex } from "./report";
-import { runHref, useLinkHandler } from "./route";
+import { fileLinks, type Explained, type ReportIndex } from "./report";
 import type { ChangedFile, ChangeType, ContextFile } from "./types";
 
 /** How many related files show before the rest are folded away. */
 const RELATED_SHOWN = 5;
 
-const same = (a: string | null | undefined, b: string | null | undefined) =>
-  Boolean(a && b) && a!.trim().toLowerCase().replace(/\.$/, "") === b!.trim().toLowerCase().replace(/\.$/, "");
+const words = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/**
+ * Whether a text only says what one of the others already says (its words are contained in
+ * theirs). Each fact is shown once: a later part that repeats an earlier one is left out.
+ */
+export function repeats(text: string, others: (string | null | undefined)[]): boolean {
+  const mine = words(text);
+  return mine === "" || others.some((other) => other != null && words(other).includes(mine));
+}
 
 // -------------------------------------------------------------------------------------------------
 // Text
@@ -165,7 +171,10 @@ function LogicItem({
 }) {
   const panel = `logic-panel-${i}`;
   const hasBefore = Boolean(change.before) && changeType !== "added";
-  const why = change.why && !same(change.why, fileWhy) ? change.why : null;
+  // What is said once is not said again: the file's own reason, or the comparison above.
+  const said = [fileWhy, change.after, change.before];
+  const why = change.why && !repeats(change.why, said) ? change.why : null;
+  const effect = change.consequences && !repeats(change.consequences, [...said, change.why]) ? change.consequences : null;
   return (
     <li id={`logic-${i}`} className={`logic__item${active ? " logic__item--active" : ""}`}>
       <div className="logic__head">
@@ -202,9 +211,25 @@ function LogicItem({
             <RichText text={change.after} />
           </p>
         )}
+        {effect && (
+          <p className="logic__meta">
+            <span className="logic__meta-label">Effect:</span> <RichText text={effect} />
+          </p>
+        )}
         {why && (
-          <p className="logic__why">
-            <span className="logic__why-label">Why:</span> <RichText text={why} />
+          <p className="logic__meta">
+            <span className="logic__meta-label">Why:</span> <RichText text={why} />
+          </p>
+        )}
+        {change.symbols.length > 0 && (
+          <p className="logic__meta logic__code">
+            <span className="logic__meta-label">Code:</span>{" "}
+            {change.symbols.map((symbol, k) => (
+              <span key={k}>
+                {k > 0 && ", "}
+                <code>{symbol}</code>
+              </span>
+            ))}
           </p>
         )}
       </div>
@@ -351,36 +376,13 @@ const WHY_TITLE: Record<ChangeType, string> = {
   deleted: "Why it was removed",
 };
 
-/** The behavioral changes on the overview that this file takes part in, as links. */
-function PartOf({ runId, behaviors }: { runId: string; behaviors: Behavior[] }) {
-  const onLink = useLinkHandler();
-  if (behaviors.length === 0) return null;
-  return (
-    <Part title={behaviors.length === 1 ? "Part of a behavioral change" : "Part of these behavioral changes"} row>
-      <ul className="part-of">
-        {behaviors.map((behavior) => (
-          <li key={behavior.id}>
-            <a className="part-of__link" href={runHref(runId, "overview", { behavior: behavior.id })} onClick={onLink}>
-              {behavior.title}
-              <span className="part-of__where"> · before and after on the Overview</span>
-              <span aria-hidden="true"> →</span>
-            </a>
-          </li>
-        ))}
-      </ul>
-    </Part>
-  );
-}
-
 export function FileExplain({
   id,
-  runId,
   path,
   file,
   index,
   observed,
   changes,
-  behaviors,
   locations,
   lines,
   active,
@@ -391,14 +393,11 @@ export function FileExplain({
   onOpen,
 }: {
   id: string;
-  runId: string;
   path: string;
   file: ChangedFile | null;
   index: ReportIndex;
   observed: Map<string, ChangedFile> | null;
   changes: Explained[];
-  /** Behavioral changes (from the overview) that include this file. */
-  behaviors: Behavior[];
   locations: (Location | null | undefined)[];
   lines: (number | null)[];
   active: number | null;
@@ -414,6 +413,14 @@ export function FileExplain({
   const allClosed = changes.every((_, i) => !opened.has(i));
   const changeType = file?.change_type ?? null;
   const fromComponents = changes.length > 0 && changes[0].from === "component";
+  // Each part says what the ones before it do not.
+  const role = note?.role ?? "";
+  const change = note?.change && !repeats(note.change, [role]) ? note.change : null;
+  const why = note?.why && !repeats(note.why, [role, note.change]) ? note.why : null;
+  const review =
+    note?.review && !repeats(note.review, [role, note.change, note.why, ...changes.flatMap((c) => [c.after, c.why, c.consequences])])
+      ? note.review
+      : null;
 
   return (
     <section className="explain" id={id} aria-label="Agent's explanation of this file">
@@ -423,14 +430,14 @@ export function FileExplain({
           <Part title={changeType === "deleted" ? "Was responsible for" : "Responsibility"} row>
             <Prose text={note.role} />
           </Part>
-          {note.change && (
+          {change && (
             <Part title="What changed" row>
-              <Prose text={note.change} list />
+              <Prose text={change} list />
             </Part>
           )}
-          {note.why && (
+          {why && (
             <Part title={WHY_TITLE[changeType ?? "modified"]} row>
-              <Prose text={note.why} />
+              <Prose text={why} />
             </Part>
           )}
         </div>
@@ -460,10 +467,14 @@ export function FileExplain({
           />
         </Part>
       )}
-      {(fileLinks(path, index).length > 0 || behaviors.length > 0) && (
+      {(review || fileLinks(path, index).length > 0) && (
         <div className="explain__rows">
+          {review && (
+            <Part title="What to check" row>
+              <Prose text={review} />
+            </Part>
+          )}
           <RelatedFiles path={path} index={index} observed={observed} onOpen={onOpen} />
-          <PartOf runId={runId} behaviors={behaviors} />
         </div>
       )}
     </section>
