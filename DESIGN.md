@@ -165,7 +165,7 @@ The scale is sized to stay comfortable at 90% browser zoom, the developer's defa
 
 - **Title** (640, 28px, 1.22, -0.024em): the page title, one per page. Run titles wrap to at most two lines.
 - **Header** (650, 24px, `--text-section`): the Overview's five sections, the Details panel title, and in Files the file name, "Explanation" and "Code diff".
-- **Subheader** (620, 20px, `--text-lg`): an impact area on the Overview, each part of a file's explanation (Responsibility, What changed, Why, Logic changes, What to check, Related files) and each part of the Details panel.
+- **Subheader** (620, 20px, `--text-lg`): an impact area on the Overview, each part of a file's explanation (What this file does, What changed, Why, Logic changes, What to check, Related files) and each part of the Details panel.
 - **Reading text** (400, 18px, 1.55, `--text-read`): every explanation the reader reads: the Overview's summary, impact points, steps, caveats and per-file lines; in Files, the explanation, each logic change (its title in weight 580, Before and After, Effect, Why) and related files; the Details panel's prose. One size, so a page never mixes text sizes.
 - **Body and controls** (400, 16px, 1.6, `--text-base`): navigation, inputs, buttons, the run list and everything else.
 - **Small** (400, 15px, `--text-sm`): file names, status words, line counts, paths, tags, hints, the file tree, the activity log and test commands. 14px (`--text-xs`) is the floor, used for marks and counts.
@@ -261,7 +261,7 @@ When the agent gave files a functional group, a two-way segmented control ("Fold
 The sticky header (name, path, observed change, pager), then two major sections under the same 24px heading row, separated by a strong divider: **Explanation** and **Code diff**. The whole explanation (responsibility, what changed, why, logic changes, what to check and related files) opens and closes with one full-width control (also `e`); it starts open and the choice is kept from file to file. Closed, the row says what it holds.
 
 Inside the explanation every part has the same heading: 20px, weight 620, full ink, never muted. Parts come in three blocks divided by hairlines, always in this order:
-- **Rows:** Responsibility, What changed and Why, one under another. On wide containers (760px and up) each heading sits in a 13rem label column with its content beside it; narrower, the heading sits above its content.
+- **Rows:** What this file does, What changed and Why, one under another. On wide containers (760px and up) each heading sits in a 13rem label column with its content beside it; narrower, the heading sits above its content.
 - **Logic changes:** heading above, cards across the full content width so Before and After can sit side by side. Under the pair: Effect (the effect on behavior), Why and Code (the functions or classes responsible), each only when it says something the rest does not. Card titles are 15px at weight 540, one step below the heading; "Show in diff" follows the title on the same line, never pushed to the far edge.
 - **Rows again:** What to check (only when it adds something the logic changes do not say), then Related files: files this one really works with, each with what passes between them. Sharing an operation does not make two files related.
 
@@ -299,7 +299,7 @@ A small square and the word "Observed" in subtle text marks anything ScribeRun r
 - **Don't** use ambiguous one-word labels whose meaning depends on context the reader does not have.
 - **Don't** add shadows, gradients, glass or decorative colour to make a section stand out.
 - **Don't** stretch prose across the full width of a wide screen, and don't cap whole pages at a narrow column either: use columns.
-- **Don't** arrange Responsibility, What changed and Why side by side; they stay stacked, close together.
+- **Don't** arrange What this file does, What changed and Why side by side; they stay stacked, close together.
 - **Don't** present a file the report mentions as a captured change unless ScribeRun observed it.
 - **Don't** load fonts, icons or scripts from outside the machine.
 - **Don't** use motion except to answer an action (opening, selecting, sliding to the current view), and keep it under 250ms with reduced motion respected.

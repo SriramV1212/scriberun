@@ -7,6 +7,7 @@
  * differently. Captured diffs and the prompt are copied unchanged, inside code fences long enough
  * that the text cannot close them. Anything that is missing or was cut short is said, not hidden.
  */
+import { listItems } from "./FileExplain";
 import {
   CHANGE_LABELS,
   formatDuration,
@@ -84,6 +85,13 @@ function bullet(text: string, indent = ""): string {
 
 const field = (label: string, value: string | null | undefined, indent = ""): string[] =>
   value && value.trim() ? [bullet(`**${label}:** ${value.trim()}`, indent)] : [];
+
+/** What the file does: one line, or a short list when the agent wrote one line per responsibility. */
+function roleField(role: string | null | undefined): string[] {
+  if (!role?.trim()) return [];
+  const items = listItems(role);
+  return items.length > 1 ? listField("What this file does", items.map((item) => item.replace(/[.;]$/, ""))) : field("What this file does", role);
+}
 
 /** A labelled list of short items under one bullet. */
 function listField(label: string, items: string[], indent = "", ordered = false): string[] {
@@ -438,7 +446,7 @@ function explanationLines(entry: FileEntry, index: ReportIndex): string {
     block(
       ...field("Group", note?.group),
       ...(note?.significance ? [`- **Significance:** ${note.significance}`] : []),
-      ...field("Role", note?.role),
+      ...roleField(note?.role),
       ...field("What changed", note?.change),
       ...field("Why", note?.why),
       ...(logic.length ? ["- **Logic changes:**", ...logic] : []),

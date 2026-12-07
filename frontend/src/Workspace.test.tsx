@@ -439,6 +439,15 @@ describe("overview of an observed run", () => {
     expect(within(changes).getByRole("link", { name: /^Modified.*greeter\.py/ })).toHaveAttribute("href", `#/runs/${RUN_ID}/files?file=greeter.py`);
     expect(within(changes).getAllByText("No explanation of what changed")).toHaveLength(3);
   });
+
+  it("shows the whole summary when the title had to be cut mid-sentence, never a fragment", async () => {
+    const summary =
+      "The Files tab section 'Responsibility' is now 'What this file does' ('What this file did' for deleted files). A role may be 600 characters long.";
+    await openRun(standardRoutes(reported({ summary, file_notes: [noteOf("greeter.py")] })));
+    const points = within(screen.getByRole("region", { name: "Summary" })).getAllByRole("listitem");
+    expect(points[0]).toHaveTextContent(/^The Files tab section 'Responsibility' is now 'What this file does' \('What this file did' for deleted files\)\.$/);
+    expect(points.map((li) => li.textContent).join("")).not.toContain("…");
+  });
 });
 
 describe("tests and concerns", () => {
@@ -802,11 +811,11 @@ describe("files view with the agent's explanations", () => {
     expect(within(region).queryByRole("heading", { name: "Explanation" })).toBeNull();
     // Full-width sections under their headings, always in this order. Concerns are not repeated here.
     const headings = within(region).getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
-    expect(headings).toEqual(["Responsibility", "What changed", "Why", "Logic changes", "What to check", "Related files"]);
+    expect(headings).toEqual(["What this file does", "What changed", "Why", "Logic changes", "What to check", "Related files"]);
     expect(region).not.toHaveTextContent("Watch for");
     expect(region).not.toHaveTextContent("Callers now get an exception");
     const part = (name: string) => within(region).getByRole("region", { name });
-    expect(part("Responsibility")).toHaveTextContent("Builds greeting strings.");
+    expect(part("What this file does")).toHaveTextContent("Builds greeting strings.");
     expect(part("What changed")).toHaveTextContent("greet() rejects empty names.");
     expect(part("Why")).toHaveTextContent("Empty names produced a broken greeting.");
     expect(part("What to check")).toHaveTextContent("Check every caller handles ValueError.");
@@ -850,6 +859,17 @@ describe("files view with the agent's explanations", () => {
     expect(item("A trailing line is added")).not.toHaveTextContent("Code:");
   });
 
+  it("lists a larger file's main responsibilities as bullets, with the code names as code", async () => {
+    const listed = structuredClone(run);
+    listed.report!.file_notes[0].role = "Reads events from the topic (`consume_events()`)\nSkips events it already handled (`is_duplicate()`)";
+    await openRun(standardRoutes(listed), "files", "?file=greeter.py");
+    const part = within(explanation()).getByRole("region", { name: "What this file does" });
+    const bullets = part.querySelectorAll("li");
+    expect(bullets).toHaveLength(2);
+    expect(bullets[0]).toHaveTextContent("Reads events from the topic (consume_events())");
+    expect(bullets[0].querySelector("code")).toHaveTextContent("consume_events()");
+  });
+
   it("says each thing once: a part that repeats an earlier one is left out", async () => {
     const repeated = structuredClone(run);
     const note = repeated.report!.file_notes[0];
@@ -860,7 +880,7 @@ describe("files view with the agent's explanations", () => {
     await openRun(standardRoutes(repeated), "files", "?file=greeter.py");
     const headings = within(explanation()).getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
     // Neither the change nor the reason adds anything to the responsibility, and the check is already the effect.
-    expect(headings).toEqual(["Responsibility", "Logic changes", "Related files"]);
+    expect(headings).toEqual(["What this file does", "Logic changes", "Related files"]);
     // The effect itself is still shown where it belongs.
     expect(item("Empty names are rejected")).toHaveTextContent("Effect: Callers that passed '' now get an exception.");
   });
@@ -917,7 +937,7 @@ describe("files view with the agent's explanations", () => {
     expect(item("Covers empty names")).not.toHaveTextContent("Before");
     await userEvent.click(screen.getByRole("button", { name: /legacy\.py/ }));
     await screen.findByRole("article", { name: "File old/legacy.py" });
-    expect(within(explanation()).getByRole("region", { name: "Was responsible for" })).toHaveTextContent("Old formatter.");
+    expect(within(explanation()).getByRole("region", { name: "What this file did" })).toHaveTextContent("Old formatter.");
   });
 
   it("highlights exactly the lines an explanation's snippet matches, and only when asked", async () => {

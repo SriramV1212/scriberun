@@ -32,8 +32,10 @@ const LATEST_EVENTS = 6;
 
 function Summary({ run }: { run: RunDetail }) {
   const report = run.report!;
-  // What the title already says is not repeated here.
-  const points = summaryPoints(runTitleOf({ title: report.title, summary: report.summary }).rest);
+  // What the title already says is not repeated here. A title cut in the middle of a sentence
+  // leaves a fragment that means nothing alone, so the whole summary is shown instead.
+  const { rest } = runTitleOf({ title: report.title, summary: report.summary });
+  const points = summaryPoints(rest.startsWith("…") ? report.summary : rest);
   // A one-sentence summary is already the title: nothing more to say here.
   if (points.length === 0) return null;
   return (

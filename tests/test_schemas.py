@@ -7,7 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from conftest import FIXTURES, make_report, strip_defaults, v2_fields, v3_fields
-from scriberun.schemas import RunReport
+from scriberun.schemas import FileNote, RunReport
 
 
 def validate(data: dict) -> RunReport:
@@ -212,12 +212,25 @@ def test_version_2_paths_must_be_repo_relative(path: str) -> None:
             validate(make_report(**build()))
 
 
+def test_a_file_role_may_list_the_main_responsibilities_up_to_600_characters() -> None:
+    role = "Reads events (`consume_events()`)\nSkips duplicates (`is_duplicate()`)\n" + "x" * 500
+    report = validate(make_report(file_notes=[{"path": "a.py", "role": role[:600]}]))
+    assert report.file_notes[0].role == role[:600]
+    # A directory note and a context file keep their short limit.
+    with pytest.raises(ValidationError):
+        validate(make_report(directory_notes=[{"path": "src", "role": "x" * 301}]))
+    # The tool schema says it is the file itself, in backticked names, not an inventory.
+    schema = FileNote.model_json_schema()["properties"]["role"]
+    assert schema["maxLength"] == 600
+    assert "backticks" in schema["description"]
+
+
 def test_version_2_fields_are_bounded_and_strict() -> None:
     note = {"path": "a.py", "role": "x"}
     with pytest.raises(ValidationError):
         validate(make_report(file_notes=[{**note, "path": f"f{i}.py"} for i in range(301)]))
     with pytest.raises(ValidationError):
-        validate(make_report(file_notes=[{**note, "role": "x" * 301}]))
+        validate(make_report(file_notes=[{**note, "role": "x" * 601}]))
     with pytest.raises(ValidationError):
         validate(make_report(file_notes=[{**note, "group": "g" * 61}]))
     with pytest.raises(ValidationError):

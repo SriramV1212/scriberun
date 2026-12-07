@@ -123,7 +123,7 @@ ScribeRun did not observe this run, so there are no captured changes or diffs. T
 
 - **Group:** Greeting
 - **Significance:** behavior
-- **Role:** Builds the greeting text.
+- **What this file does:** Builds the greeting text.
 - **What changed:** Rejects empty names.
 - **Why:** An empty name made a greeting with no one in it.
 - **Logic changes:**
@@ -146,7 +146,7 @@ ScribeRun did not observe this run, so there are no captured changes or diffs. T
 
 - **Group:** Greeting
 - **Significance:** supporting
-- **Role:** Tests greet().
+- **What this file does:** Tests greet().
 - **What changed:** Adds a test for the empty name.
 - **Works with:**
   - `greeter.py` (names this file): tests the new error
@@ -158,7 +158,7 @@ ScribeRun did not observe this run, so there are no captured changes or diffs. T
 **Reported by the agent (not verified):**
 
 - **Significance:** cosmetic
-- **Role:** Project readme.
+- **What this file does:** Project readme.
 - **What changed:** Adds a usage example.
 
 ### `cli.py`
@@ -175,7 +175,7 @@ No explanation was reported for this file.
 
 **Reported by the agent (not verified):**
 
-- **Role:** Design notes.
+- **What this file does:** Design notes.
 - **What changed:** Explained, but not changed in this run.
 
 ### Unchanged files the agent read for context

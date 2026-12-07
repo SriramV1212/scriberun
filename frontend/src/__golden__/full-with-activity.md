@@ -160,7 +160,7 @@ Behavior-changing files come first. Each file has what ScribeRun observed, then 
 
 - **Group:** Greeting
 - **Significance:** behavior
-- **Role:** Builds the greeting text.
+- **What this file does:** Builds the greeting text.
 - **What changed:** Rejects empty names.
 - **Why:** An empty name made a greeting with no one in it.
 - **Logic changes:**
@@ -191,7 +191,7 @@ Behavior-changing files come first. Each file has what ScribeRun observed, then 
 
 - **Group:** Greeting
 - **Significance:** supporting
-- **Role:** Tests greet().
+- **What this file does:** Tests greet().
 - **What changed:** Adds a test for the empty name.
 - **Works with:**
   - `greeter.py` (names this file): tests the new error
@@ -216,7 +216,7 @@ Behavior-changing files come first. Each file has what ScribeRun observed, then 
 **Reported by the agent (not verified):**
 
 - **Significance:** cosmetic
-- **Role:** Project readme.
+- **What this file does:** Project readme.
 - **What changed:** Adds a usage example.
 
 ### `.env`
