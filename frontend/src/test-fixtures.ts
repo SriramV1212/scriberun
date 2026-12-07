@@ -171,10 +171,13 @@ export function mockApi(routes: Record<string, RouteValue>) {
     const url = requested.startsWith("/api/runs?") ? "/api/runs" : requested;
     if (url in routes) {
       const value = routes[url];
+      const read = () => (typeof value === "function" ? (value as () => unknown)() : value);
       return {
         ok: true,
         status: 200,
-        json: async () => (typeof value === "function" ? (value as () => unknown)() : value),
+        json: async () => read(),
+        // A page or file route (like the export viewer) is plain text.
+        text: async () => String(read()),
       };
     }
     return { ok: false, status: 404, json: async () => ({}) };

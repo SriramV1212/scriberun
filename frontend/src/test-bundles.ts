@@ -169,3 +169,39 @@ export function bundleOf(overrides: Partial<RunBundle> = {}): RunBundle {
     ...overrides,
   };
 }
+
+const LS = String.fromCharCode(0x2028);
+const PS = String.fromCharCode(0x2029);
+
+/** Text that would break or hijack a page if it were ever treated as markup or script. */
+export const HOSTILE = `</script><script>window.__pwned = "script"</script><!--<img src=x onerror="window.__pwned = 'img'">-->${LS}${PS} &amp; <b>bold</b> ]]>`;
+
+export const HOSTILE_PATH = "web/<img src=x onerror=1>.html";
+
+/** A bundle whose every kind of text (prompt, report, file names, diffs, commands) is hostile. */
+export function hostileBundle(): RunBundle {
+  const bundle = structuredClone(bundleOf());
+  const report = bundle.run.report!;
+  bundle.run.prompt = `Prompt ${HOSTILE}`;
+  bundle.run.title = `Title ${HOSTILE}`;
+  bundle.run.summary = `Summary ${HOSTILE}`;
+  report.title = `Title ${HOSTILE}`;
+  report.summary = `Summary ${HOSTILE}`;
+  report.operations[0].summary = `Operation ${HOSTILE}`;
+  report.operations[0].title = `Operation title ${HOSTILE}`;
+  report.file_notes[0].role = `Role ${HOSTILE}`;
+  report.file_notes[0].logic_changes[0].after = `Now ${HOSTILE}`;
+  report.decisions[0].reason = `Reason ${HOSTILE}`;
+  report.limitations = [`Limit ${HOSTILE}`];
+  bundle.run.repository.name = `repo-${HOSTILE}`;
+  bundle.diffs["greeter.py"].diff = `--- a/greeter.py\n+++ b/greeter.py\n@@ -1 +1,2 @@\n x\n+print("${HOSTILE.replace(/\n/g, " ")}")\n`;
+  bundle.files.files.push({ ...bundle.files.files[3], path: HOSTILE_PATH, additions: 1, deletions: 0, change_type: "added" });
+  bundle.diffs[HOSTILE_PATH] = diffOf(HOSTILE_PATH, `--- /dev/null\n+++ b/${HOSTILE_PATH}\n@@ -0,0 +1,2 @@\n+<script>window.__pwned = "file"</script>\n+<!-- ${HOSTILE} -->\n`, {
+    change_type: "added",
+    additions: 2,
+    deletions: 0,
+  });
+  bundle.events.events.push(event(6, `$ echo "${HOSTILE.replace(/\n/g, " ")}"`, { tool_name: "Bash" }));
+  bundle.events.total += 1;
+  return bundle;
+}

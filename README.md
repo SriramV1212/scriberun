@@ -125,26 +125,36 @@ The agent's report is described in [docs/report-format.md](docs/report-format.md
 
 ## Exporting a run
 
-The Export button in a run's header saves the run as a Markdown file that another model or coding
-agent can read, for example to review the change independently or to continue the work. The file
-is made on your machine from the stored run: no model is called and nothing is uploaded.
+The Export button in a run's header saves the run as a file you can hand to someone else. The file
+is made on your machine from the stored run: no model is called and nothing is uploaded. Choose a
+format:
 
-It holds the prompt, the run's context, the observed test results and every captured diff, copied
-unchanged, with the agent's report and explanations in their own labelled sections, so what
-ScribeRun observed and what the agent claims stay apart. Missing reports, files without a diff and
-capture limits are stated, not hidden. Two options change what is included:
+- **Markdown** is for another model or coding agent, for example to review the change independently
+  or to continue the work. It holds the prompt, the run's context, the observed test results and
+  every captured diff, copied unchanged, with the agent's report and explanations in their own
+  labelled sections, so what ScribeRun observed and what the agent claims stay apart.
+- **Interactive HTML** is for another developer. It is one self-contained file that opens in any
+  browser without ScribeRun, Docker, a database or a network, and shows the same Overview and
+  Files as the dashboard (folder and function groupings, explanations, side-by-side and inline
+  diffs with syntax colouring, Show in diff, related files, both themes), read-only. A banner says
+  it is a saved copy, when it was made and what was left out. It does not update and holds only
+  that run. The file never makes a request: its Content-Security-Policy blocks all of them, and
+  prompts, diffs and reports are only ever shown as text.
+
+Missing reports, files without a diff and capture limits are stated in both, not hidden. Two
+options change what is included, and what is left out is absent from the file, not just hidden:
 
 - **Include the agent's analysis** (on by default). Turn it off to export only what ScribeRun
   observed, for a review that does not start from the agent's account. Its summary, explanations,
-  groupings, impacts and priorities are then absent from the file, not just hidden.
+  groupings, impacts and priorities are then absent from the file.
 - **Include the activity log, shell commands and local paths** (off by default). When on, the file
   lists every recorded tool call, oldest first. Test results are listed either way, without the
   command text unless this is on.
 
 The prompt, the captured diffs and the agent's analysis are copied as they are, so they can contain
 sensitive code, credentials, commands or local paths whichever options you choose. ScribeRun leaves
-out only the files it recognises as sensitive (such as `.env`), so review the file before sharing it. Diffs keep 3 lines of context, so a reader sees the changed sections, not whole
-files.
+out only the files it recognises as sensitive (such as `.env`), so review the file before sharing
+it. Diffs keep 3 lines of context, so a reader sees the changed sections, not whole files.
 
 ## What ScribeRun records
 

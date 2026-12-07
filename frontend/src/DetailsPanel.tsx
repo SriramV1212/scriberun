@@ -9,6 +9,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { ActivityLog, TestDetails } from "./Checks";
 import { formatAbsolute, formatDuration, stateLabel } from "./format";
 import { useModal } from "./hooks";
+import { useExportInfo } from "./source";
 import { type ObservedChecks } from "./report";
 import { UsageSection } from "./Usage";
 import { Disclosure } from "./ui";
@@ -58,9 +59,11 @@ function RunDetails({ run }: { run: RunDetail }) {
   return (
     <dl className="meta" aria-label="Run details">
       <Meta label="Repository">{run.repository.name}</Meta>
-      <Meta label="Path">
-        <code>{run.repository.path}</code>
-      </Meta>
+      {run.repository.path && (
+        <Meta label="Path">
+          <code>{run.repository.path}</code>
+        </Meta>
+      )}
       <Meta label="Run ID">
         <code>{run.run_id}</code>
       </Meta>
@@ -110,6 +113,9 @@ export function DetailsPanel({
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const report = run.report;
+  // A saved copy never updates, and one that left the activity out holds only the test results.
+  const exported = useExportInfo();
+  const activityLeftOut = exported?.options.activity === false;
 
   useModal(panelRef, onClose);
 
@@ -138,7 +144,14 @@ export function DetailsPanel({
           </Part>
           {run.state !== "unobserved" && (
             <Part title="Activity">
-              <ActivityLog events={events} error={eventsError} live={run.state === "running"} />
+              {activityLeftOut ? (
+                <p className="quiet">
+                  The activity log, the shell commands and the repository's location on the exporting machine were left out of this export.
+                  The test results above are kept, without their command text.
+                </p>
+              ) : (
+                <ActivityLog events={events} error={eventsError} live={run.state === "running" && !exported} />
+              )}
             </Part>
           )}
           {report && report.decisions.length > 0 && (

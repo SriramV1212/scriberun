@@ -1,13 +1,16 @@
 /**
- * Export a run as a file. One small dialog: what to include (the agent's analysis, and the
- * activity log with shell commands and local paths), a warning about what the file contains, the
- * size, and Download. The run is read once, when the dialog opens, in one consistent snapshot
- * (the bundle); changing an option rebuilds the file from it without another request. The file is
- * made on this machine and nothing is uploaded.
+ * Export a run as a file. One small dialog: the format, what to include (the agent's analysis, and
+ * the activity log with shell commands and local paths), a warning about what the file contains,
+ * the size, and Download. The run is read once, when the dialog opens, in one consistent snapshot
+ * (the bundle); changing an option or the format rebuilds the file from it without another request
+ * for the run. The interactive HTML format also needs the viewer page, fetched once from the
+ * dashboard's own files when it is first chosen. The file is made on this machine and nothing is
+ * uploaded.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fetchRunBundle } from "./api";
 import { downloadText } from "./download";
+import { embedBundle, hasDataElement } from "./embed";
 import { applyExportOptions, DEFAULT_EXPORT_OPTIONS, estimateSize, exportFileName } from "./exporting";
 import { toMarkdown } from "./exportMarkdown";
 import { runTitleOf } from "./format";
@@ -15,7 +18,27 @@ import { useModal } from "./hooks";
 import { Notice } from "./ui";
 import type { ExportOptions, RunBundle } from "./types";
 
+type Format = "markdown" | "html";
+
+const FORMATS: Record<Format, { label: string; extension: string; mime: string; lead: string; button: string }> = {
+  markdown: {
+    label: "Markdown",
+    extension: "md",
+    mime: "text/markdown;charset=utf-8",
+    lead: "A Markdown file of this run for another model or coding agent: the prompt, the changes with their diffs, and test results. It is made on this machine from the stored run; nothing is uploaded.",
+    button: "Download Markdown",
+  },
+  html: {
+    label: "Interactive HTML",
+    extension: "html",
+    mime: "text/html;charset=utf-8",
+    lead: "One HTML file of this run for another developer. It opens in any browser without ScribeRun or a network, with the same Overview and Files as here, read-only. It is made on this machine from the stored run; nothing is uploaded.",
+    button: "Download HTML",
+  },
+};
+
 type Loaded = { status: "loading" } | { status: "error"; message: string } | { status: "ready"; bundle: RunBundle; readAt: string };
+type Template = { status: "idle" | "loading" } | { status: "error"; message: string } | { status: "ready"; text: string };
 
 function Option({
   checked,
@@ -40,31 +63,61 @@ function Option({
 }
 
 const kilobytes = (bytes: number) => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export function ExportDialog({ runId, onClose }: { runId: string; onClose: () => void }) {
   const panel = useRef<HTMLDivElement>(null);
   useModal(panel, onClose);
+  const [format, setFormat] = useState<Format>("markdown");
   const [options, setOptions] = useState<ExportOptions>(DEFAULT_EXPORT_OPTIONS);
   const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
+  const [template, setTemplate] = useState<Template>({ status: "idle" });
 
   useEffect(() => {
     const controller = new AbortController();
     fetchRunBundle(runId, controller.signal).then(
       (bundle) => setLoaded({ status: "ready", bundle, readAt: new Date().toISOString() }),
       (error: unknown) => {
-        if (!controller.signal.aborted) setLoaded({ status: "error", message: error instanceof Error ? error.message : String(error) });
+        if (!controller.signal.aborted) setLoaded({ status: "error", message: message(error) });
       },
     );
     return () => controller.abort();
   }, [runId]);
 
+  // The viewer page is needed only for HTML, and only once. The request is stopped only when the
+  // dialog closes: choosing another format or option meanwhile must not cancel it.
+  const viewerRequest = useRef<AbortController | null>(null);
+  useEffect(() => {
+    if (format !== "html" || viewerRequest.current) return;
+    const controller = new AbortController();
+    viewerRequest.current = controller;
+    setTemplate({ status: "loading" });
+    fetch("viewer.html", { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`viewer.html returned HTTP ${response.status}`);
+        const text = await response.text();
+        if (!hasDataElement(text)) throw new Error("viewer.html is not the built export viewer (run npm run build)");
+        setTemplate({ status: "ready", text });
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) setTemplate({ status: "error", message: message(error) });
+      });
+  }, [format]);
+  useEffect(() => () => viewerRequest.current?.abort(), []);
+
   const prepared = useMemo(() => {
     if (loaded.status !== "ready") return null;
     const bundle = applyExportOptions(loaded.bundle, options, loaded.readAt);
     const title = runTitleOf({ title: bundle.run.report?.title, summary: bundle.run.summary, prompt: bundle.run.prompt }).title;
-    const text = toMarkdown(bundle);
-    return { text, fileName: exportFileName(bundle, title, "md"), size: estimateSize(text) };
-  }, [loaded, options]);
+    let text: string;
+    if (format === "markdown") text = toMarkdown(bundle);
+    else if (template.status === "ready") text = embedBundle(template.text, bundle);
+    else return null;
+    return { text, fileName: exportFileName(bundle, title, FORMATS[format].extension), size: estimateSize(text) };
+  }, [loaded, options, format, template]);
+
+  const failure = loaded.status === "error" ? loaded.message : format === "html" && template.status === "error" ? template.message : null;
+  const waiting = loaded.status === "loading" || (format === "html" && (template.status === "idle" || template.status === "loading"));
 
   return (
     <div className="details-layer details-layer--centered">
@@ -81,10 +134,16 @@ export function ExportDialog({ runId, onClose }: { runId: string; onClose: () =>
           </button>
         </header>
         <div className="export__body">
-          <p className="export__lead">
-            A Markdown file of this run for another model or coding agent: the prompt, the changes with their diffs, and test results. It is
-            made on this machine from the stored run; nothing is uploaded.
-          </p>
+          <div className="export__format">
+            <div className="segmented" role="group" aria-label="File format">
+              {(Object.keys(FORMATS) as Format[]).map((id) => (
+                <button key={id} type="button" aria-pressed={format === id} onClick={() => setFormat(id)}>
+                  {FORMATS[id].label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <p className="export__lead">{FORMATS[format].lead}</p>
           <fieldset className="export__options">
             <legend className="sr-only">What to include</legend>
             <Option
@@ -105,18 +164,20 @@ export function ExportDialog({ runId, onClose }: { runId: string; onClose: () =>
             copied as they are, so they can contain sensitive code, credentials, commands or local paths whichever options you choose.
             ScribeRun leaves out only the files it recognises as sensitive (such as .env). Review the file before you share it.
           </Notice>
-          {loaded.status === "error" && (
+          {failure && (
             <Notice tone="error" role="alert">
-              Cannot prepare the export: {loaded.message}
+              Cannot prepare the export: {failure}
             </Notice>
           )}
         </div>
         <footer className="export__foot">
           <span className="export__size" role="status">
-            {loaded.status === "loading"
+            {waiting && !failure
               ? "Preparing…"
               : prepared
-                ? `About ${kilobytes(prepared.size.bytes)}, roughly ${prepared.size.tokens.toLocaleString("en-US")} tokens`
+                ? format === "markdown"
+                  ? `About ${kilobytes(prepared.size.bytes)}, roughly ${prepared.size.tokens.toLocaleString("en-US")} tokens`
+                  : `About ${kilobytes(prepared.size.bytes)}`
                 : ""}
           </span>
           <span className="export__actions">
@@ -129,11 +190,11 @@ export function ExportDialog({ runId, onClose }: { runId: string; onClose: () =>
               disabled={!prepared}
               onClick={() => {
                 if (!prepared) return;
-                downloadText(prepared.fileName, prepared.text, "text/markdown;charset=utf-8");
+                downloadText(prepared.fileName, prepared.text, FORMATS[format].mime);
                 onClose();
               }}
             >
-              Download Markdown
+              {FORMATS[format].button}
             </button>
           </span>
         </footer>

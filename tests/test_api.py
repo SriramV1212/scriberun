@@ -280,6 +280,21 @@ def test_spa_is_served_and_api_404s_stay_json(clean_db: str, tmp_path: Path) -> 
             assert "top secret" not in c.get(f"/{attempt}").text
 
 
+def test_the_export_viewer_page_is_served_as_a_file_not_as_the_dashboard(
+    clean_db: str, tmp_path: Path
+) -> None:
+    """The export dialog fetches viewer.html and fills it in; the shell must not stand in for it."""
+    (tmp_path / "index.html").write_text("<html>shell</html>")
+    viewer = '<html><script id="scriberun-data" type="application/json"></script></html>'
+    (tmp_path / "viewer.html").write_text(viewer)
+    settings = Settings(database_url=clean_db, allowed_hosts=("testserver",), static_dir=tmp_path)
+    with TestClient(create_app(settings)) as c:
+        response = c.get("/viewer.html")
+        assert response.status_code == 200
+        assert response.text == viewer
+        assert response.headers["content-type"].startswith("text/html")
+
+
 def test_file_explanations_round_trip_through_the_api(client: TestClient) -> None:
     report = explained()
     report["file_notes"][0]["logic_changes"][0]["significance"] = "behavior"  # served default

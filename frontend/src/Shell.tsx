@@ -7,6 +7,7 @@
 import { createContext, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { useHotkeys, useMediaQuery } from "./hooks";
 import { navigate, useLinkHandler } from "./route";
+import { useRunSource } from "./source";
 import { useTheme, type Theme } from "./theme";
 import { Kbd } from "./ui";
 
@@ -193,6 +194,7 @@ export function Shell({ onRunList, children }: { onRunList: boolean; children: R
   const [help, setHelp] = useState(false);
   const [theme, setTheme] = useTheme();
   const [width, setWidth] = useSidebarWidth();
+  const offline = useRunSource().kind === "offline";
   // Below this the sidebar has its own fixed widths, or becomes a bar across the top.
   const resizable = useMediaQuery("(min-width: 1081px)");
   useHotkeys({
@@ -225,11 +227,14 @@ export function Shell({ onRunList, children }: { onRunList: boolean; children: R
           <span className="brand__mark" aria-hidden="true" />
           ScribeRun
         </a>
-        <nav className="sidenav" aria-label="Primary">
-          <a className="sidenav__item" href="#/" aria-current={onRunList ? "page" : undefined} onClick={onLink}>
-            Runs
-          </a>
-        </nav>
+        {/* A saved copy holds one run: there is no list to go back to. */}
+        {!offline && (
+          <nav className="sidenav" aria-label="Primary">
+            <a className="sidenav__item" href="#/" aria-current={onRunList ? "page" : undefined} onClick={onLink}>
+              Runs
+            </a>
+          </nav>
+        )}
         <div className="sidebar__slot" ref={setSlot} />
         <div className="sidebar__foot">
           <div className="segmented theme-switch" role="group" aria-label="Theme">

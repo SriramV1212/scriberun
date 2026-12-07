@@ -25,6 +25,7 @@ import {
   type ReportIndex,
 } from "./report";
 import { runHref, useLinkHandler } from "./route";
+import { useRunSource } from "./source";
 import { InfoTip, LineCounts, Notice, ObservedMark, PathText } from "./ui";
 import type { ChangedFile, EventList, Impact, RunDetail } from "./types";
 
@@ -424,7 +425,9 @@ export function Overview({
 }) {
   const onLink = useLinkHandler();
   const report = run.report;
-  const live = run.state === "running";
+  const source = useRunSource();
+  const left = source.export && !source.export.options.analysis;
+  const live = run.state === "running" && source.kind === "live";
   const latest = (events?.events ?? []).slice(-LATEST_EVENTS);
   const actions = requiredActions(report);
   const followUps = followUpsOf(run, checks);
@@ -445,9 +448,11 @@ export function Overview({
             <Summary run={run} files={files} />
           ) : (
             <Notice tone="info">
-              {live
-                ? "The agent has not reported yet. A report, if any, appears here when it calls record_run."
-                : "No report was received for this run, so there is no analysis to show. ScribeRun does not fill the gap with guesses."}
+              {left
+                ? "The agent's analysis was left out of this export, so there is no summary or explanation here."
+                : live
+                  ? "The agent has not reported yet. A report, if any, appears here when it calls record_run."
+                  : "No report was received for this run, so there is no analysis to show. ScribeRun does not fill the gap with guesses."}
               {run.state === "unobserved" ? (
                 " No activity was observed for this run either."
               ) : (

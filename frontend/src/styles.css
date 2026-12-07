@@ -424,6 +424,10 @@ code {
 .main .run-head {
   padding-right: 150px;
 }
+/* The banner keeps clear of the shortcuts button in the corner, as the header does. */
+.main .export-banner {
+  margin-right: 150px;
+}
 @media (max-width: 860px) {
   .main__tools {
     top: var(--space-5);
@@ -442,6 +446,9 @@ code {
   .main .page-head,
   .main .run-head {
     padding-right: 72px;
+  }
+  .main .export-banner {
+    margin-right: 72px;
   }
 }
 .icon {
@@ -1538,6 +1545,29 @@ code {
 .run-head__text {
   min-width: 0;
 }
+/* A saved copy says so first: a quiet framed strip above the run header. */
+.export-banner {
+  max-width: 1120px;
+  margin-bottom: var(--space-5);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--fg-body);
+  font-size: var(--text-sm);
+}
+.export-banner p + p {
+  margin-top: var(--space-1);
+}
+.export-banner__tag {
+  margin-right: var(--space-2);
+  color: var(--accent);
+  font-weight: 620;
+}
+.export-banner__left {
+  color: var(--fg-muted);
+}
+
 /* Export and Details, side by side. */
 .run-head__actions {
   display: flex;
@@ -1695,6 +1725,12 @@ code {
   overflow-y: auto;
   padding: var(--space-4) 24px 8px;
   overscroll-behavior: contain;
+}
+.export__format {
+  margin-bottom: var(--space-3);
+}
+.export__format .segmented {
+  display: inline-grid;
 }
 .export__lead {
   max-width: 62ch;

@@ -20,7 +20,6 @@ import {
   type SetStateAction,
 } from "react";
 import { createPortal } from "react-dom";
-import { fetchFileDiff } from "./api";
 import { lineKey, locate, parseDiff, splitRows, startLine, type Hunk, type Location } from "./diff";
 import { languageOf, tokenizeLines, type Token } from "./highlight";
 import { ContextExplain, FileExplain, initiallyOpen, NoExplanation } from "./FileExplain";
@@ -40,6 +39,7 @@ import {
   type ReportIndex,
 } from "./report";
 import { navigate, runHref, useLinkHandler, type Route } from "./route";
+import { useRunSource } from "./source";
 import { findEarlierChanges, type EarlierChange } from "./earlier";
 import { InfoTip, Kbd, LineCounts, Notice } from "./ui";
 import type { ChangedFile, ContextFile, FileList, RunDetail } from "./types";
@@ -660,6 +660,7 @@ function FileDetail({
   earlier: EarlierChange | undefined;
 }) {
   const { file, note } = entry;
+  const source = useRunSource();
   const onLink = useLinkHandler();
   const observedRun = run.state !== "unobserved";
   const earlierLink = earlier && (
@@ -671,7 +672,7 @@ function FileDetail({
   useShowTop(article);
   const reason = file ? noDiffReason(file.content) : null;
   const { data, error } = usePolling(
-    async (signal) => (file && !reason ? await fetchFileDiff(run.run_id, file.path, signal) : null),
+    async (signal) => (file && !reason ? await source.fetchFileDiff(run.run_id, file.path, signal) : null),
     // The stored change moves `updated_at` only when the file's diff does, so this refetches
     // exactly when there is something new to show.
     `diff:${run.run_id}:${entry.path}:${file?.updated_at ?? "none"}`,
@@ -1044,6 +1045,7 @@ export function Files({
   /** Where the file list goes on wide screens: the app sidebar, under the run's views. */
   sidebar: HTMLElement | null;
 }) {
+  const source = useRunSource();
   const report = run.report;
   const contexts = report?.context_files ?? [];
   const [filter, setFilter] = useState("");
@@ -1078,7 +1080,11 @@ export function Files({
   const reportOnly = useMemo(() => (observedRun ? allEntries.filter((entry) => !entry.file) : []), [allEntries, observedRun]);
   const reportOnlyKey = reportOnly.map((entry) => entry.path).join("\n");
   const earlier = usePolling(
-    (signal) => findEarlierChanges(run, list ? reportOnly.map((entry) => entry.path) : [], signal),
+    // A saved copy holds only this run, so there is no earlier run to link to.
+    (signal) =>
+      source.kind === "offline"
+        ? Promise.resolve(new Map<string, EarlierChange>())
+        : findEarlierChanges(run, list ? reportOnly.map((entry) => entry.path) : [], signal),
     `earlier:${run.run_id}:${list ? reportOnlyKey : "loading"}`,
     false,
   ).data;

@@ -5,9 +5,9 @@
  */
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { fetchRun, fetchRunEvents, fetchRunFiles } from "./api";
 import { testStatusOf, TestStatusButton } from "./Checks";
 import { DetailsPanel } from "./DetailsPanel";
+import { ExportBanner } from "./ExportBanner";
 import { ExportDialog } from "./ExportDialog";
 import { Files } from "./Files";
 import { formatAbsolute, formatRelative, runTitleOf } from "./format";
@@ -16,6 +16,7 @@ import { Overview } from "./Overview";
 import { indexReport, observedChecks } from "./report";
 import { navigate, runHref, useLinkHandler, VIEWS, type Route, type View } from "./route";
 import { SidebarSlot } from "./Shell";
+import { useRunSource } from "./source";
 import { Kbd, LineCounts, Notice, RunStatus, runStatusOf } from "./ui";
 import type { EventList, FileList, RunDetail } from "./types";
 
@@ -83,15 +84,18 @@ function ViewNav({
 }
 
 function Workspace({ run, route, title }: { run: RunDetail; route: Route; title: string }) {
+  const source = useRunSource();
+  // A saved copy never changes, so it is read once and never polled.
+  const offline = source.kind === "offline";
   const observed = run.state !== "unobserved";
-  const live = run.state === "running";
+  const live = run.state === "running" && !offline;
   const files = usePolling(
-    (signal) => (observed ? fetchRunFiles(run.run_id, signal) : Promise.resolve(NO_FILES)),
+    (signal) => (observed ? source.fetchRunFiles(run.run_id, signal) : Promise.resolve(NO_FILES)),
     `files:${run.run_id}:${observed}`,
     live,
   );
   const events = usePolling(
-    (signal) => (observed ? fetchRunEvents(run.run_id, signal) : Promise.resolve(NO_EVENTS)),
+    (signal) => (observed ? source.fetchRunEvents(run.run_id, signal) : Promise.resolve(NO_EVENTS)),
     `events:${run.run_id}:${observed}`,
     live,
   );
@@ -135,11 +139,12 @@ function Workspace({ run, route, title }: { run: RunDetail; route: Route; title:
   return (
     <>
       <ViewNav runId={run.run_id} view={view} counts={counts} onFiles={setFilesSlot} />
+      {source.export && <ExportBanner info={source.export} run={run} />}
       <div className="run-head">
         <div className="run-head__text">
           <h1 className="page-title run-head__title">{title}</h1>
           <p className="run-head__meta" aria-label="Run status">
-            <RunStatus status={runStatusOf(run)} />
+            <RunStatus status={runStatusOf(run, { analysisLeftOut: source.export ? !source.export.options.analysis : false, snapshot: offline })} />
             {/* On Files the repository is already established; the overview keeps it. */}
             {view !== "files" && <span>{run.repository.name}</span>}
             {observed ? (
@@ -170,19 +175,22 @@ function Workspace({ run, route, title }: { run: RunDetail; route: Route; title:
           </p>
         </div>
         <div className="run-head__actions">
-          <button
-            type="button"
-            className="run-head__details"
-            aria-label="Export"
-            aria-haspopup="dialog"
-            title="Save this run as a file to share"
-            onClick={() => setExporting(true)}
-          >
-            <svg className="icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-              <path d="M8 2.5v7.5M5 7.5l3 3 3-3M3 13h10" />
-            </svg>
-            <span className="run-head__details-label">Export</span>
-          </button>
+          {/* A saved copy cannot be exported again: the bundle is read from the local API. */}
+          {!offline && (
+            <button
+              type="button"
+              className="run-head__details"
+              aria-label="Export"
+              aria-haspopup="dialog"
+              title="Save this run as a file to share"
+              onClick={() => setExporting(true)}
+            >
+              <svg className="icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+                <path d="M8 2.5v7.5M5 7.5l3 3 3-3M3 13h10" />
+              </svg>
+              <span className="run-head__details-label">Export</span>
+            </button>
+          )}
           <button
             type="button"
             className="run-head__details"
@@ -201,7 +209,7 @@ function Workspace({ run, route, title }: { run: RunDetail; route: Route; title:
           </button>
         </div>
       </div>
-      {exporting && <ExportDialog runId={run.run_id} onClose={() => setExporting(false)} />}
+      {exporting && !offline && <ExportDialog runId={run.run_id} onClose={() => setExporting(false)} />}
       {details && (
         <DetailsPanel run={run} events={events.data} eventsError={events.error} checks={checks} onClose={closeDetails} />
       )}
@@ -226,7 +234,8 @@ function Workspace({ run, route, title }: { run: RunDetail; route: Route; title:
 }
 
 export default function RunPage({ id, route }: { id: string; route: Route }) {
-  const { data: run, error } = usePolling((signal) => fetchRun(id, signal), id);
+  const source = useRunSource();
+  const { data: run, error } = usePolling((signal) => source.fetchRun(id, signal), id, source.kind === "live");
   const title = run ? runTitle(run) : "Run";
   useDocumentTitle(title);
 
