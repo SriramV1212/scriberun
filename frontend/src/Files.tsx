@@ -26,7 +26,6 @@ import { ContextExplain, FileExplain, initiallyOpen, NoExplanation } from "./Fil
 import { CHANGE_LABELS, CHANGE_LETTERS, noDiffReason } from "./format";
 import { useHotkeys, useMediaQuery, usePolling } from "./hooks";
 import {
-  behaviorsOf,
   explainedChanges,
   fileEntries,
   groupEntries,
@@ -573,11 +572,10 @@ function storeExplainOpen(open: boolean) {
 }
 
 /** What a hidden explanation holds, so hiding it does not hide that it exists. */
-export function explainSummary(hasNote: boolean, changes: number, behaviors: number): string {
+export function explainSummary(hasNote: boolean, changes: number): string {
   const parts = [
     hasNote ? "What the file does, what changed and why" : null,
     changes > 0 ? (changes === 1 ? "1 logic change" : `${changes} logic changes`) : null,
-    behaviors > 0 ? (behaviors === 1 ? "1 behavioral change" : `${behaviors} behavioral changes`) : null,
   ].filter(Boolean);
   return parts.join(" · ");
 }
@@ -755,11 +753,7 @@ function FileDetail({
           ? "Shown inline: the window is too narrow for side by side"
           : null;
   const shownLayout: DiffLayout = fixedLayout ? "unified" : layout;
-  const behaviors = useMemo(
-    () => behaviorsOf(run.report, index).filter((behavior) => behavior.paths.includes(entry.path)),
-    [run.report, index, entry.path],
-  );
-  const hasExplanation = Boolean(note) || changes.length > 0 || behaviors.length > 0;
+  const hasExplanation = Boolean(note) || changes.length > 0;
   const explainRef = useRef<HTMLElement>(null);
   const diffRef = useRef<HTMLElement>(null);
   const deep = useDeepInto(diffRef);
@@ -835,17 +829,15 @@ function FileDetail({
 
       {hasExplanation ? (
         <section className="file__explain" aria-label="Explanation" ref={explainRef}>
-          <ExplainBar open={explainOpen} onOpen={onExplainOpen} summary={explainSummary(note !== null, changes.length, behaviors.length)} />
+          <ExplainBar open={explainOpen} onOpen={onExplainOpen} summary={explainSummary(note !== null, changes.length)} />
           {explainOpen && (
             <FileExplain
               id="file-explanation"
-              runId={run.run_id}
               path={entry.path}
               file={file}
               index={index}
               observed={observed}
               changes={changes}
-              behaviors={behaviors}
               locations={locations}
               lines={lines}
               active={active}

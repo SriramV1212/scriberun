@@ -664,10 +664,13 @@ def test_impact_and_operation_extras_are_bounded_and_strict() -> None:
     broken(lambda d: d["operations"][0].update(after_summary=""))
 
 
-def test_claude_sees_the_new_fields_and_none_is_required() -> None:
+def test_claude_is_asked_for_the_implication_only_and_none_is_required() -> None:
+    """Reach, checks and the one-line comparison are still accepted and stored (older reports and
+    reports written meanwhile carry them) but are not offered in the schema Claude reads."""
     defs = RunReport.model_json_schema()["$defs"]
-    assert {"implication", "reach", "checks"} <= set(defs["Impact"]["properties"])
-    assert {"before_summary", "after_summary"} <= set(defs["Operation"]["properties"])
+    assert "implication" in defs["Impact"]["properties"]
+    assert not {"reach", "checks"} & set(defs["Impact"]["properties"])
+    assert not {"before_summary", "after_summary"} & set(defs["Operation"]["properties"])
+    assert "ImpactCheck" not in defs
     assert set(defs["Impact"]["required"]) == {"category", "summary"}
     assert set(defs["Operation"]["required"]) == {"id", "title", "summary"}
-    assert set(defs["ImpactCheck"]["required"]) == {"path", "look_for"}

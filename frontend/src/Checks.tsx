@@ -288,43 +288,39 @@ export function TestDetails({
 // Concerns and limitations
 // -------------------------------------------------------------------------------------------------
 
-interface Concern {
+export interface Concern {
   source: "observed" | "agent";
   text: ReactNode;
-  detail?: ReactNode;
 }
 
 const STATE_CONCERNS = new Set(["errored", "interrupted", "stale"]);
 
 /**
  * What deserves attention beyond the actions: an abnormal ending and the agent's own verdict.
- * Failed tests and unfinished work are actions (see followUpsOf); failed tool calls other than
- * tests are left to the activity log, since in a coding session most are harmless.
+ * Test problems and unfinished work are added by `caveatsOf`; failed tool calls other than tests
+ * are left to the activity log, since in a coding session most are harmless.
  */
 function concernsOf(run: RunDetail, report: RunReport | null): Concern[] {
   const out: Concern[] = [];
   if (STATE_CONCERNS.has(run.state)) {
     out.push({ source: "observed", text: stateNote(run.state, run.stop_reason) });
   }
-  // Failed tests and unfinished work are actions for the developer, listed under Action required.
   if (report && (report.task_status === "failed" || report.task_status === "incomplete")) {
     out.push({ source: "agent", text: `The agent reports the task as ${report.task_status}.` });
   }
   return out;
 }
 
-export interface FollowUp {
-  source: "observed" | "agent";
-  text: ReactNode;
-}
-
 /**
- * What a failed or unfinished run leaves for the developer: each observed failed test command,
- * each check the agent reports as failed, and each piece of work it says is not done.
+ * What the reader should know before relying on the result, as statements and never as orders:
+ * what ScribeRun observed (test commands that failed or could not run with no later run shown to
+ * cover them, an abnormal ending), then what the agent says (its own verdict, checks it reports as
+ * failed, work it did not finish) and the limitations it states, most important first as the agent
+ * ordered them. Recovery from a test failure is neither assumed nor denied.
  */
-export function followUpsOf(run: RunDetail, checks: ObservedChecks): FollowUp[] {
-  const out: FollowUp[] = [];
-  // Only results no later run is shown to cover; recovery is neither assumed nor denied.
+export function caveatsOf(run: RunDetail, checks: ObservedChecks): Concern[] {
+  const report = run.report;
+  const out: Concern[] = [];
   for (const { event, outcome } of checks.unresolved) {
     const exit = event.detail.exit_code;
     out.push({
@@ -340,75 +336,22 @@ export function followUpsOf(run: RunDetail, checks: ObservedChecks): FollowUp[] 
       ),
     });
   }
-  for (const item of run.report?.verification ?? []) {
+  out.push(...concernsOf(run, report));
+  for (const item of report?.verification ?? []) {
     if (item.outcome !== "failed") continue;
     out.push({
       source: "agent",
       text: (
         <>
-          Fix the check the agent reports as failed: <code>{item.check}</code>
+          The agent reports this check as failed: <code>{item.check}</code>
           {item.evidence && ` (${item.evidence})`}
         </>
       ),
     });
   }
-  for (const item of run.report?.incomplete_work ?? []) {
-    out.push({ source: "agent", text: <>Finish: {item}</> });
-  }
+  for (const item of report?.incomplete_work ?? []) out.push({ source: "agent", text: `Not finished: ${item}` });
+  for (const text of report?.limitations ?? []) out.push({ source: "agent", text });
   return out;
-}
-
-/** Whether there is any concern, limitation or assumption worth showing. */
-export function hasConcerns(run: RunDetail): boolean {
-  const report = run.report;
-  return concernsOf(run, report).length + (report?.limitations.length ?? 0) + (report?.invariants.length ?? 0) > 0;
-}
-
-/** Risks, unfinished work and limitations; nothing at all when there is nothing to say. */
-export function Concerns({ run }: { run: RunDetail }) {
-  const report = run.report;
-  const concerns = concernsOf(run, report);
-  const limitations = report?.limitations ?? [];
-  const invariants = report?.invariants ?? [];
-  if (!hasConcerns(run)) return null;
-  return (
-    <section className="panel panel--concerns" aria-labelledby="concerns-title">
-      <h2 id="concerns-title" className="panel__title">
-        Concerns and limitations
-      </h2>
-      {concerns.length + limitations.length > 0 && (
-        <ul className="flags">
-          {concerns.map((concern, i) => (
-            <li key={`c${i}`} className="flag flag--warn">
-              <div className="flag__body">
-                <p>
-                  {concern.source === "observed" && <ObservedMark />} {concern.text}
-                </p>
-                {concern.detail}
-              </div>
-            </li>
-          ))}
-          {limitations.map((item, i) => (
-            <li key={`l${i}`} className="flag">
-              <p className="flag__body">{item}</p>
-            </li>
-          ))}
-        </ul>
-      )}
-      {invariants.length > 0 && (
-        <>
-          <h3 className="panel__sub">Relies on</h3>
-          <ul className="flags">
-            {invariants.map((item, i) => (
-              <li key={i} className="flag">
-                <p className="flag__body">{item}</p>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-    </section>
-  );
 }
 
 // -------------------------------------------------------------------------------------------------

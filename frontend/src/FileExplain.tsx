@@ -1,7 +1,6 @@
 /**
  * The agent's explanation of one file, above its diff, as full-width sections in a fixed order:
- * Responsibility, What changed, Why, Logic changes, Related files and links to the behavioral
- * changes on the overview that this file is part of. Each logic change opens and
+ * Responsibility, What changed, Why, Logic changes and Related files. Each logic change opens and
  * closes with its chevron, shows how the code behaved before and after side by side, and has one
  * navigation action, "Show in diff", which highlights the lines it describes. The number before
  * its title is repeated in the diff's gutter. Everything here comes from the agent's report and is
@@ -9,8 +8,7 @@
  */
 import { useState, type ReactNode } from "react";
 import type { Location } from "./diff";
-import { fileLinks, type Behavior, type Explained, type ReportIndex } from "./report";
-import { runHref, useLinkHandler } from "./route";
+import { fileLinks, type Explained, type ReportIndex } from "./report";
 import type { ChangedFile, ChangeType, ContextFile } from "./types";
 
 /** How many related files show before the rest are folded away. */
@@ -351,36 +349,13 @@ const WHY_TITLE: Record<ChangeType, string> = {
   deleted: "Why it was removed",
 };
 
-/** The behavioral changes on the overview that this file takes part in, as links. */
-function PartOf({ runId, behaviors }: { runId: string; behaviors: Behavior[] }) {
-  const onLink = useLinkHandler();
-  if (behaviors.length === 0) return null;
-  return (
-    <Part title={behaviors.length === 1 ? "Part of a behavioral change" : "Part of these behavioral changes"} row>
-      <ul className="part-of">
-        {behaviors.map((behavior) => (
-          <li key={behavior.id}>
-            <a className="part-of__link" href={runHref(runId, "overview", { behavior: behavior.id })} onClick={onLink}>
-              {behavior.title}
-              <span className="part-of__where"> · before and after on the Overview</span>
-              <span aria-hidden="true"> →</span>
-            </a>
-          </li>
-        ))}
-      </ul>
-    </Part>
-  );
-}
-
 export function FileExplain({
   id,
-  runId,
   path,
   file,
   index,
   observed,
   changes,
-  behaviors,
   locations,
   lines,
   active,
@@ -391,14 +366,11 @@ export function FileExplain({
   onOpen,
 }: {
   id: string;
-  runId: string;
   path: string;
   file: ChangedFile | null;
   index: ReportIndex;
   observed: Map<string, ChangedFile> | null;
   changes: Explained[];
-  /** Behavioral changes (from the overview) that include this file. */
-  behaviors: Behavior[];
   locations: (Location | null | undefined)[];
   lines: (number | null)[];
   active: number | null;
@@ -460,10 +432,9 @@ export function FileExplain({
           />
         </Part>
       )}
-      {(fileLinks(path, index).length > 0 || behaviors.length > 0) && (
+      {fileLinks(path, index).length > 0 && (
         <div className="explain__rows">
           <RelatedFiles path={path} index={index} observed={observed} onOpen={onOpen} />
-          <PartOf runId={runId} behaviors={behaviors} />
         </div>
       )}
     </section>

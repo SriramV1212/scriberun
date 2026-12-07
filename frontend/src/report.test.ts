@@ -10,7 +10,6 @@ import {
   fileLinks,
   folderNote,
   groupEntries,
-  impactChecks,
   impactsOf,
   indexReport,
   nodesForChange,
@@ -20,7 +19,7 @@ import {
   UNGROUPED,
 } from "./report";
 import { changeOf, event, file, logicOf, nodeOf, noteOf, reportOf } from "./test-fixtures";
-import type { BehaviorChange, Impact, ReportNode } from "./types";
+import type { BehaviorChange, ReportNode } from "./types";
 
 const ID = "11111111-1111-4111-8111-111111111111";
 
@@ -337,52 +336,6 @@ describe("impacts", () => {
   });
 });
 
-
-describe("impact checks", () => {
-  const base = (extra: Partial<Impact> = {}): Impact => ({
-    category: "security",
-    summary: "Input is validated.",
-    high: false,
-    operation_ids: [],
-    node_ids: [],
-    paths: ["a.py", "b.py"],
-    ...extra,
-  });
-  const item = (path: string, check: string, symbol?: string) => ({ title: "T", why: "w", check, path, symbol: symbol ?? null, high: false });
-
-  it("uses the impact's own checks when the report has them", () => {
-    const report = reportOf(ID, { review_guide: { items: [item("a.py", "from the review item")], start_here: [], next_actions: [] } });
-    const own = base({ checks: [{ path: "b.py", symbol: "run", look_for: "Its own check." }] });
-    expect(impactChecks(own, indexReport(report), [])).toEqual([{ path: "b.py", symbol: "run", lookFor: "Its own check.", from: "report" }]);
-  });
-
-  it("falls back to what the report already says to check in the impact's files", () => {
-    const report = reportOf(ID, {
-      review_guide: { items: [item("a.py", "Check the retry loop.", "retry")], start_here: [], next_actions: [] },
-      file_notes: [noteOf("b.py", { review: "Check the cache key." }), noteOf("c.py", { review: "Not this impact's file." })],
-    });
-    expect(impactChecks(base(), indexReport(report), [])).toEqual([
-      { path: "a.py", symbol: "retry", lookFor: "Check the retry loop.", from: "review" },
-      { path: "b.py", symbol: null, lookFor: "Check the cache key.", from: "file" },
-    ]);
-  });
-
-  it("finds the files through the impact's operations and components, once each", () => {
-    const report = reportOf(ID, {
-      operations: [{ id: "op", title: "T", summary: "s", why: null, trigger: null, before: [], after: [], flow: [], node_ids: [], paths: ["a.py"], uncertainties: [] }],
-      review_guide: { items: [item("a.py", "Check once.")], start_here: [], next_actions: [] },
-    });
-    const index = indexReport(report);
-    const impact = base({ paths: ["a.py"], operation_ids: ["op"] });
-    expect(impactChecks(impact, index, behaviorsOf(report, index))).toHaveLength(1);
-  });
-
-  it("says nothing when an older report has no guidance, and never invents reach", () => {
-    const report = reportOf(ID);
-    expect(impactChecks(base(), indexReport(report), [])).toEqual([]);
-    expect(base().reach).toBeUndefined();
-  });
-});
 
 describe("one-line behavior comparison", () => {
   it("carries the report's before and after lines, and leaves them null for older reports", () => {

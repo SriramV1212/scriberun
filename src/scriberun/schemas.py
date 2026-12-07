@@ -315,17 +315,10 @@ class Operation(_Strict):
         ),
     )
     summary: Note = Field(description="What changed in it, specifically.")
-    before_summary: Step | None = Field(
-        default=None,
-        description=(
-            "One line: how it behaved before. Do not repeat the title or trigger. Leave out for "
-            "a new operation or when unknown."
-        ),
-    )
-    after_summary: Step | None = Field(
-        default=None,
-        description="One line: how it behaves now. Do not repeat the title, trigger or before.",
-    )
+    # One-line comparison (added in version 3 with the first Overview). No view shows it now, so it
+    # is accepted and stored but left out of the schema Claude sees.
+    before_summary: SkipJsonSchema[Step | None] = Field(default=None)
+    after_summary: SkipJsonSchema[Step | None] = Field(default=None)
     why: Note | None = Field(default=None, description="Why, if known and not obvious.")
     trigger: Step | None = Field(
         default=None,
@@ -399,26 +392,26 @@ class Impact(_Strict):
     """How the change affects one part of the system. Only for categories really affected."""
 
     category: ImpactCategory = Field(description=_IMPACT_HELP)
-    summary: Note = Field(description="What changed in this area, specifically.")
+    summary: Note = Field(
+        description=(
+            "The specific change in this area, one short technical point per line (the endpoint, "
+            "table, constraint or check, and what it accepts, stores or returns)."
+        )
+    )
     implication: Note | None = Field(
         default=None,
-        description="What it means for callers, operators or data. Not a repeat of the summary.",
+        description=(
+            "What it means for callers, operators or data, one point per line. Not a repeat of "
+            "the summary."
+        ),
     )
     high: bool = Field(
         default=False, description="Only for real risks to correctness, security or data."
     )
-    reach: Literal["local", "broad"] | None = Field(
-        default=None,
-        description=(
-            "How much depends on it, separate from risk. broad: many callers, modules or stored "
-            "data rely on it; local: contained. Leave out when unsure."
-        ),
-    )
-    checks: list[ImpactCheck] = Field(
-        default_factory=list,
-        max_length=12,
-        description="For significant impacts: the files to inspect and what to check in each.",
-    )
+    # Accepted and stored, but no view shows them and Claude is not asked for them: the Overview
+    # lists an area's points and files, and what to check in a file belongs in its file note.
+    reach: SkipJsonSchema[Literal["local", "broad"] | None] = Field(default=None)
+    checks: SkipJsonSchema[list[ImpactCheck]] = Field(default_factory=list, max_length=12)
     operation_ids: list[Slug] = Field(default_factory=list, max_length=6)
     node_ids: list[Slug] = Field(default_factory=list, max_length=10)
     paths: list[RepoPath] = Field(

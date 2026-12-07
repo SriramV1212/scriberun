@@ -161,18 +161,19 @@ A restrained neutral palette, slightly cool, with a single periwinkle accent; th
 **Character:** one well-tuned sans carries everything; monospace appears only for code, paths, commands and diff lines.
 
 ### Hierarchy
-The scale is sized to stay comfortable at 90% browser zoom, the developer's default. Every size is a token (`--text-xs` 13, `--text-sm` 14, `--text-base` 15, `--text-md` 17, `--text-lg` 20, `--text-xl` 28, `--text-code` 13.5); no component uses a raw pixel or rem size.
+The scale is sized to stay comfortable at 90% browser zoom, the developer's default. Every size is a token (`--text-xs` 13, `--text-sm` 14, `--text-base` 15, `--text-read` 16 (Overview only), `--text-md` 17, `--text-lg` 20, `--text-xl` 28, `--text-code` 13.5); no component uses a raw pixel or rem size.
 
 - **Title** (640, 28px, 1.22, -0.024em): the page title, one per page. Run titles wrap to at most two lines.
-- **Section heading** (620, 20px): dashboard sections (Summary, Behavioral changes, System impact) and the Details panel title.
-- **Subheading** (620, 17px): one behavioral change, a file name in Files.
-- **Lead** (400, 17px, 1.6): summary points on the Overview, max 80ch.
+- **Section heading** (620, 20px): Overview sections (Summary, System impact, Next steps, Caveats and limitations, Changed files) and the Details panel title.
+- **Subheading** (620, 17px): one impact area on the Overview, a file name in Files.
+- **Lead** (400, 17px, 1.6): summary points on the Overview, max 76ch.
+- **Reading text** (400, 16px, 1.55, `--text-read`): running text on the Overview, which is read rather than scanned. Used only there; Files and the rest of the app keep body.
 - **Body** (400, 15px, 1.6): everything else that is read. Prose keeps a 65–90ch measure.
 - **Label** (500, 14px): metadata, control text, panel headings, secondary lines. 13px is the floor, used for counts, hints and marks.
 - **Code** (400, 13.5–14px): paths, commands, diff lines, file names in the explorer.
 
 ### Named Rules
-**The Few Sizes Rule.** Hierarchy is carried by the seven tokens above. A new size needs a reason that none of them can serve.
+**The Few Sizes Rule.** Hierarchy is carried by the eight tokens above. A new size needs a reason that none of them can serve.
 
 **The 90% Rule.** Every page is checked at 90% zoom: nothing a reader needs falls below 13px, and code is never smaller than body labels.
 
@@ -185,7 +186,7 @@ A persistent left sidebar holds the brand, primary navigation (Runs), the run's 
 The content area uses the available width; no page is capped at a narrow column. Each page caps itself where lines would get too long: the run list at 1600px, the Overview dashboard at 1560px, Files not at all because diffs need the width. Inside those, prose keeps a reading measure (summary points 80ch, explanations 80–90ch), so wide screens get more columns and wider code, not longer lines.
 
 - **Runs:** a toolbar (search, repository filter, sort) above one framed table with column headings (Status, Run, Repository when there are several, Files changed, Updated). Below 1180px each row stacks title and summary above a line of facts; on phones the repository column goes.
-- **Overview:** a first row with the summary (points) beside a 340px column for Action required and Concerns (stacked below 1240px), then Behavioral changes and System impact at full width. Sections with nothing to say are not rendered.
+- **Overview:** one column up to 1120px, top to bottom: Summary, System impact, Next steps, Caveats and limitations, Changed files (and Latest activity under the summary while a run is live). Sections with nothing to say are not rendered, heading included.
 - **Files:** explorer in the sidebar; the file header, explanation and diff across the page.
 
 Spacing follows a 4px base (4, 8, 12, 16, 24, 36, 48, 56). Groups are tight (4–8px), dashboard sections are separated by 48px, and there is more space above a heading than below it. The keyboard shortcuts button stays in the top-right corner of the content area on every page; on run pages the Details button sits beside it.
@@ -219,7 +220,7 @@ Gently rounded, never soft: 8px for framed lists and panels, 5px for controls, i
 
 ### Lists
 - **Run list:** one framed list, rows separated by hairlines, columns aligned across rows (status, title and summary, repository when there is more than one, files changed, time). The title is one line, the summary one muted line that continues the title rather than repeating it; a title taken from the prompt is marked "Prompt". The whole row is the link; hover takes the surface tint; j and k move between rows. Search, the repository filter and the sort live above the list and in the URL.
-- **Section lists (behavioral changes, changed files):** hairline-separated rows with 16–24px inner padding.
+- **Changed files (Overview):** hairline-separated rows with 12px inner padding: status, path, the agent's one line on what changed, line counts.
 
 ### Navigation
 - **Sidebar items:** 14px, weight 520, muted; hover and the current item take the hover surface and ink; the current view is marked by a sliding accent tint. View numbers (1, 2) appear as kbd hints on hover.
@@ -230,17 +231,18 @@ Title, then one line of facts separated by a trailing middot (status and note, r
 To the right of the title sit the Export and Details buttons (quiet, framed, 32px; icon only on phones), then the shortcuts button.
 
 ### Overview dashboard
-- **Summary:** one bullet per outcome (the report's sentences). A summary that the title already says is not repeated; an empty Summary heading is never shown.
-- **Action required / High risk / Concerns and limitations:** framed panels in the column beside the summary. Action required (warning tint) lists observed test commands that failed or could not run with no later run shown to cover them (marked Observed), checks the agent reports as failed and unfinished work first, then the steps the report asks for; routine steps (commit, review, continue) are never listed. High risk (bad tint) names each high-risk impact in one line and links to its card. Concerns stays neutral: an abnormal ending, the agent's own verdict, limitations, and what the change relies on.
-- **Behavioral changes:** one block per change, divided by hairlines. Before and After side by side on tinted panels (bad tint for before, ok tint for after), the same words Files uses; a new behavior shows only "How it works", a removed one only "How it worked". "Why" and "Not verified" (warning-coloured label, body-size text) follow as labelled lines; file links end the block.
-- **System impact:** cards in an auto-fill grid (min 320px) that grow with their text; a high-risk impact has a bad-tinted frame and a "High risk" word.
-- **Changes:** only when a run has no behavioral changes, a compact list of the changed files with the agent's one line about each.
-- **File links:** file names in mono on a small framed chip, full path in the tooltip. A file this run did not change has a dashed frame and says so to screen readers.
-- **Test status:** one phrase with a dot in the run header ("2 test commands succeeded", "1 of 3 test commands failed", "Test result unclear", "2 checks reported passed", "No tests run"). Each test command counts once, by its last run. Observed results say "succeeded" or "failed" only when the exit code belongs to the tests; a piped or chained command whose exit code another command decides is "unclear". The agent's results always say "reported". Passing never claims a whole suite. A command the shell could not start (exit 126 or 127) is "could not run", not a failed test, and gets a warning dot. A failure counts as resolved only when a later passing run demonstrably covers it (same runner, directory and variables, no narrowing flag, the same or a wider target); then the label says "failed earlier" and Details names the covering run. Otherwise it stays listed as "no later run is shown to cover it": recovery is neither assumed nor denied, and the wording is a statement, not an instruction. It opens the Details panel.
-- **Sections:** every section after the first row starts at a strong divider (`--border-strong`) with 24px above its 20px heading; items inside a section are divided by hairlines (`--border`). A behavioral change opened from a link in Files is scrolled to and marked with an accent bar until focus moves.
+No boxes, rails, chips, tables or tinted panels: type, space and hairlines carry the hierarchy, and every section has the same shape: a heading (20px/650, full ink) with a quiet count beside it, and its content under it, divided from the next section by a strong hairline (`--border-strong`) with 28px above and 32px below. Running text is 16px (`--text-read`), high contrast; small grey text is only for counts and metadata. Nothing is cut off with an ellipsis: every text is whole.
+- **Points:** the one list pattern: a plain bulleted (or numbered) list, one idea per bullet, capped at 84ch so lines stay readable.
+- **Summary:** the report's outcome points at lead size (17px, full ink). A one-sentence summary is the title and is not printed again. An info button says what is the agent's report and what ScribeRun observed.
+- **System impact:** one block per affected area, in the agent's order: the area's name (17px/620), a few concise technical points (what changed, then what it means), then the files to open as links. No risk or reach labels, no nested headings, nothing to expand.
+- **Next steps:** a numbered list of what the developer has to do; routine steps (commit, review, continue) are never listed. No checkboxes. A command in backticks is shown as code in a frame with its own Copy button (a span of more than one word, or an assignment); a name or a file is plain code. Hidden when empty.
+- **Caveats and limitations:** separate from Next steps: test commands that failed or could not run with no later run shown to cover them (marked Observed, full command), an abnormal ending, the agent's own verdict, checks it reports as failed, work it did not finish, then its stated limitations in its order. Statements, never orders. The first six show; the rest are one control away ("Show N more"). Hidden when empty.
+- **Changed files:** every changed file: Added / Modified / Deleted (the word, Added in the ok colour and Deleted in the bad colour), the path, the agent's one line on what changed in it, fixed-width line counts; the row links to the file in Files. A file whose note has no `change` says "No explanation of what changed"; its responsibility is never put in the place of that.
+- **File links:** file names in mono, accent coloured, no frame; the full path is in the tooltip. A file this run did not change is muted with a dotted underline and says so to screen readers.
+- **Test status:** one phrase with a dot in the run header ("2 test commands succeeded", "1 of 3 test commands failed, 1 could not run", "Test result unclear", "2 checks reported passed", "No tests run"). Each test command counts once, by its last run. Observed results say "succeeded" or "failed" only when the exit code belongs to the tests; a piped or chained command whose exit code another command decides is "unclear". A command the shell could not start (exit 126 or 127) is "could not run", not a failed test, and gets a warning dot. A failure counts as resolved only when a later passing run demonstrably covers it (same runner, directory and variables, no narrowing flag, the same or a wider target); then the label says "failed earlier" and Details names the covering run. Otherwise it stays listed as "no later run is shown to cover it": recovery is neither assumed nor denied, and the wording is a statement, not an instruction. The agent's results always say "reported". Passing never claims a whole suite. It opens the Details panel.
 
 ### Details panel
-A right-side panel (up to 820px) over a dimmed page, opened by the header's Details button or `d`, closed by Escape, the close button or a click outside; focus stays inside while open and returns afterwards. It holds the prompt, tests and checks, the activity log, decisions, run metadata, token usage and the raw report, in that order, divided by hairlines. Its state is in the URL (`?details=1`).
+A right-side panel (up to 820px) over a dimmed page, opened by the header's Details button or `d`, closed by Escape, the close button or a click outside; focus stays inside while open and returns afterwards. It holds the prompt, tests and checks, the activity log, decisions, what the change relies on, run metadata, token usage and the raw report, in that order, divided by hairlines. Its state is in the URL (`?details=1`).
 
 ### Export dialog
 A small centered dialog (up to 560px) over the same dimmed page as the Details panel, opened by the header's Export button; Escape, Cancel, the close button or a click outside close it, focus stays inside and returns to Export. It opens with a two-way segmented control for the format (Markdown, Interactive HTML), then one sentence about what that file is and that nothing is uploaded, two checkboxes with a muted hint each ("Include the agent's analysis", on; "Include the activity log, shell commands and local paths", off), a warning notice (warning tint, full-ink text) saying the prompt, the captured diffs and the agent's analysis are copied as they are and can contain sensitive code, credentials, commands or local paths whichever options are chosen, and a footer with the estimated size (and, for Markdown, tokens) and Download ("Download Markdown" or "Download HTML"). The run is read once when the dialog opens; changing an option or the format rebuilds the file without another request for the run. The HTML format also fetches the viewer page once, when first chosen. Download stays disabled until everything it needs has loaded, and a failed load is stated in the dialog.

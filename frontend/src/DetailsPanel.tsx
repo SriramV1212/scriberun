@@ -161,6 +161,15 @@ export function DetailsPanel({
               ))}
             </Part>
           )}
+          {report && report.invariants.length > 0 && (
+            <Part title="What the change relies on">
+              <ul className="details__list">
+                {report.invariants.map((item, i) => (
+                  <li key={i}>{item}</li>
+                ))}
+              </ul>
+            </Part>
+          )}
           <Part title="Run">
             <RunDetails run={run} />
             <p className="details__note">

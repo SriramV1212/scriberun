@@ -312,21 +312,18 @@ describe("run page for a report-only run", () => {
     expect(within(panel).getByText(/Alternatives considered: Return an empty string/)).toBeVisible();
   });
 
-  it("lists unfinished work as an action, limitations as concerns, and invents nothing", async () => {
+  it("lists unfinished work and limitations as caveats, never as next steps, and invents nothing", async () => {
     await openRun();
-    const actions = screen.getByRole("region", { name: "Action required" });
-    expect(within(actions).getAllByRole("listitem").map((li) => li.textContent?.trim())).toEqual([
-      "Finish: No tests were added for whitespace-only names.",
-    ]);
+    const concerns = within(screen.getByRole("region", { name: "Caveats and limitations" })).getByRole("list", { name: "Caveats and limitations" });
+    expect(concerns).toHaveTextContent("Not finished: No tests were added for whitespace-only names.");
     // The agent's own items carry no Observed mark.
-    expect(within(actions).queryByText("Observed")).toBeNull();
-    const concerns = screen.getByRole("region", { name: "Concerns and limitations" });
+    expect(within(concerns).queryByText("Observed")).toBeNull();
     const limitation = within(concerns).getByText(/<img src=x onerror=alert\(1\)>/).closest("li")!;
     // Markup in model-provided text is shown as text, never rendered as HTML.
     expect(document.querySelector("img")).toBeNull();
-    expect(concerns).not.toHaveTextContent("No tests were added");
-    expect(screen.queryByRole("region", { name: "Review first" })).toBeNull();
     expect(limitation).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Next steps" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Review first" })).toBeNull();
   });
 
   it("keeps the raw report JSON collapsed in the Details panel", async () => {
@@ -350,60 +347,16 @@ describe("run page for a report-only run", () => {
   });
 });
 
-describe("an older report's behavior change, on the overview", () => {
-  it("shows before and now side by side with what was not verified", async () => {
-    await openRun();
-    const region = screen.getByRole("region", { name: "Behavioral changes" });
-    const change = within(region).getByRole("heading", { name: "Empty names are rejected" }).closest("li")!;
-    const before = within(change).getByRole("heading", { name: "Before" }).parentElement!;
-    const now = within(change).getByRole("heading", { name: "After" }).parentElement!;
-    expect(before).toHaveTextContent("returned 'Hello, !'");
-    expect(now).toHaveTextContent("checks the name");
-    expect(now).toHaveTextContent("raises ValueError");
-    expect(within(change).getByText("Not verified")).toBeInTheDocument();
-    expect(within(change).getByText("Callers outside greeter.py were not inspected.")).toBeInTheDocument();
-  });
-
-  it("says the earlier behavior was not reported rather than inventing it", async () => {
-    const noBefore = structuredClone(detail);
-    noBefore.report!.behavior_changes[0].before_steps = [];
-    await openRun(noBefore);
-    const region = screen.getByRole("region", { name: "Behavioral changes" });
-    expect(within(region).queryByRole("heading", { name: "Before" })).toBeNull();
-    expect(within(region).getByText("The earlier behavior was not reported.")).toBeInTheDocument();
-  });
-
-  it("links a change that names a file to it", async () => {
+describe("an older report's behavior change", () => {
+  it("is not shown on the Overview, and Files explains the file without linking to it", async () => {
     const run = structuredClone(detail);
     run.report!.behavior_changes[0].paths = ["greeter.py"];
     await openRun(run);
-    const files = screen.getByRole("list", { name: "Files for Empty names are rejected" });
-    expect(within(files).getByRole("link", { name: "greeter.py" })).toHaveAttribute("href", `#/runs/${RUN_ID}/files?file=greeter.py`);
-  });
-});
-
-describe("a file's behavioral change, linked from Files", () => {
-  async function openFileOfChange() {
-    const run = structuredClone(detail);
-    run.report!.behavior_changes[0].paths = ["greeter.py"];
-    await openRun(run);
+    expect(screen.queryByRole("region", { name: "Behavioral changes" })).toBeNull();
+    expect(screen.queryByText("Empty names are rejected")).toBeNull();
     await openView("Files");
-  }
-
-  it("links to the behavioral change on the Overview instead of repeating it", async () => {
-    await openFileOfChange();
-    expect(screen.queryByRole("region", { name: "Behavior across files" })).toBeNull();
-    const link = await screen.findByRole("link", { name: /Empty names are rejected/ });
-    expect(link.getAttribute("href")).toMatch(new RegExp(`^#/runs/${RUN_ID}\\?behavior=`));
-  });
-
-  it("opens the Overview with that change brought into view and marked", async () => {
-    await openFileOfChange();
-    await userEvent.click(await screen.findByRole("link", { name: /Empty names are rejected/ }));
-    const region = await screen.findByRole("region", { name: "Behavioral changes" });
-    const item = within(region).getByRole("heading", { name: "Empty names are rejected" }).closest("li")!;
-    expect(item).toHaveClass("bhv--target");
-    await waitFor(() => expect(item).toHaveFocus());
+    expect(await screen.findByRole("article", { name: "File greeter.py" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Empty names are rejected/ })).toBeNull();
   });
 });
 

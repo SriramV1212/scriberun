@@ -172,47 +172,11 @@ export function impactPaths(impact: Impact, index: ReportIndex, behaviors: Behav
   return [...new Set(paths)];
 }
 
-/** One place to inspect for an impact and what to look for there. */
-export interface ImpactCheckEntry {
-  path: string;
-  symbol: string | null;
-  lookFor: string;
-  /** "report": the impact's own check. The others are older reports' guidance on the same files. */
-  from: "report" | "review" | "file";
-}
-
-/**
- * What to inspect for an impact: its own checks when the report has them. Older reports have none,
- * so the review items and file notes that already say what to check in the impact's files stand in
- * (same text, shown where the impact is). Nothing is written for the agent.
- */
-export function impactChecks(impact: Impact, index: ReportIndex, behaviors: Behavior[]): ImpactCheckEntry[] {
-  const own = impact.checks ?? [];
-  if (own.length > 0) {
-    return own.map((check) => ({ path: check.path, symbol: check.symbol ?? null, lookFor: check.look_for, from: "report" }));
-  }
-  const out: ImpactCheckEntry[] = [];
-  const seen = new Set<string>();
-  const add = (entry: ImpactCheckEntry) => {
-    const key = `${entry.path}\n${entry.lookFor}`;
-    if (entry.lookFor.trim() && !seen.has(key)) {
-      seen.add(key);
-      out.push(entry);
-    }
-  };
-  for (const path of impactPaths(impact, index, behaviors)) {
-    for (const item of index.itemsByPath.get(path) ?? []) add({ path, symbol: item.symbol ?? null, lookFor: item.check, from: "review" });
-    const review = index.noteByPath.get(path)?.review;
-    if (review) add({ path, symbol: null, lookFor: review, from: "file" });
-  }
-  return out;
-}
-
 // -------------------------------------------------------------------------------------------------
-// Overview dashboard
+// Behavioral changes (not shown on the Overview; used for the files an impact reaches and in exports)
 // -------------------------------------------------------------------------------------------------
 
-/** A change to how the application behaves, from either report format, for the overview. */
+/** A change to how the application behaves, from either report format. */
 export interface Behavior {
   id: string;
   title: string;

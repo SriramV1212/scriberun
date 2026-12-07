@@ -204,13 +204,15 @@ def test_instructions_state_the_reporting_principles() -> None:
         "concise but meaningful",
         "unchanged nodes",
         "failure paths",
-        "before_summary and after_summary",
-        "never repeat the title or trigger",
-        "reach (local or broad)",
-        "a low-risk change that much depends on is broad, not high",
-        "exactly what to inspect there",
+        "leave trigger out when the title already says it",
+        "only when you need them to explain significant behavior that spans several files",
+        "one short technical point per line",
+        "never a repeat of the summary",
         "not how it was built or what you ran",
-        "most important first; leave out trivia",
+        "most important first, one short sentence each",
+        "short and specific beats complete",
+        "every command in backticks",
+        "about fifteen words",
     ):
         assert phrase in text, phrase
 

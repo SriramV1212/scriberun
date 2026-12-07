@@ -48,8 +48,24 @@ describe("a saved copy of a run", () => {
   it("opens on the run's overview without being given an address, and never makes a request", async () => {
     const { fetchMock } = await openCopy(exported(DEFAULT));
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Reject empty names");
-    expect(await screen.findByRole("heading", { name: /Behavioral changes/ })).toBeInTheDocument();
-    expect(screen.getByText("Greeting a user")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: /System impact/ })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /Behavioral changes/ })).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("shows the five sections in a copy, with files linked within it, still without a request", async () => {
+    const { fetchMock } = await openCopy(exported(DEFAULT));
+    const impact = await screen.findByRole("region", { name: "System impact" });
+    expect(impact).not.toHaveTextContent(/risk|reach/i);
+    expect(within(impact).getByRole("link", { name: "greeter.py" })).toHaveAttribute("href", `#/runs/${BUNDLE_RUN_ID}/files?file=greeter.py`);
+    // What the developer has to do, apart from what to know; routine steps are left out.
+    expect(within(screen.getByRole("list", { name: "Next steps" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Run the data migration."]);
+    expect(within(screen.getByRole("list", { name: "Caveats and limitations" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "Not finished: Document the new error.",
+      "Only the greeting path was exercised.",
+    ]);
+    const changed = screen.getByRole("region", { name: "Changed files" });
+    expect(within(changed).getByRole("link", { name: /^Modified.*greeter\.py/ })).toHaveAttribute("href", `#/runs/${BUNDLE_RUN_ID}/files?file=greeter.py`);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -120,7 +136,7 @@ describe("a saved copy of a run", () => {
     expect(changed()).toEqual(inFolders);
   });
 
-  it("links related files and the behavioral changes a file belongs to, within the copy", async () => {
+  it("links related files within the copy", async () => {
     await openCopy(exported(DEFAULT), `${files()}?file=greeter.py`);
     const explain = screen.getByRole("region", { name: "Agent's explanation of this file" });
     await userEvent.click(within(explain).getByRole("button", { name: /test_greeter\.py/ }));
@@ -211,7 +227,7 @@ describe("hostile content is only ever text", () => {
 
   it("shows hostile report text as text on the overview", async () => {
     await openCopy(exported(ALL, hostileBundle()));
-    expect(await screen.findByRole("heading", { name: /Behavioral changes/ })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: /System impact/ })).toBeInTheDocument();
     expect(document.body).toHaveTextContent("</script><script>window.__pwned");
     expect(document.querySelector("img, script, iframe, b")).toBeNull();
     expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("<!--");

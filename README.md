@@ -91,11 +91,12 @@ To stop it, run `docker compose down`, adding `-v` to also delete the stored run
 Each prompt that changes code becomes a run. The run list can be searched, filtered by
 repository and sorted by update time or files changed. A run has two views:
 
-- **Overview:** the summary as short points, any action required from you, concerns and
-  limitations, each behavioral change with how it worked before and how it works now, and the
-  parts of the system it affects, each linked to its files. The header gives the run's status,
-  changed files and one test status; the prompt, test commands, activity log, run details and
-  raw report are in the Details panel.
+- **Overview:** the summary as short points, the parts of the system the run affects (each with
+  the specific technical changes and links to its files), the next steps for you (commands can be
+  copied), caveats and limitations, and every changed file with its status, line counts and a
+  one-line explanation that opens it in Files. The header gives the run's status, changed files
+  and one test status; the prompt, test commands, activity log, run details and raw report are
+  in the Details panel.
 - **Files:** the files this run changed, in a folder tree. Each file shows what it is responsible
   for, what changed and why, then each logic change with how it worked before and after, the
   files it works with, and the captured diff. "Show in diff" opens the lines a logic change

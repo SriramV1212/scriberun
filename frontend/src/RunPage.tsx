@@ -216,14 +216,7 @@ function Workspace({ run, route, title }: { run: RunDetail; route: Route; title:
 
       <div className="view" key={view} data-view={view}>
         {view === "overview" && (
-          <Overview
-            run={run}
-            index={index}
-            files={files.data?.files ?? null}
-            events={events.data}
-            checks={checks}
-            focus={route.params.behavior ?? null}
-          />
+          <Overview run={run} index={index} files={files.data?.files ?? null} events={events.data} checks={checks} />
         )}
         {view === "files" && (
           <Files run={run} list={files.data} error={files.error} index={index} route={route} sidebar={filesSlot} />
