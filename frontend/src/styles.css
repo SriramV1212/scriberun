@@ -1534,6 +1534,13 @@ code {
 .test-status--bad .test-status__dot {
   background: var(--bad);
 }
+.test-status--warn {
+  color: var(--warn);
+  font-weight: 600;
+}
+.test-status--warn .test-status__dot {
+  background: var(--warn);
+}
 
 /* The run header: title and facts on the left, the Details button beside the shortcuts. */
 .run-head {

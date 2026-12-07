@@ -609,3 +609,65 @@ def test_every_changed_file_can_have_a_note_even_in_a_large_run() -> None:
         validate(make_report(file_notes=[*notes, {"path": "x.py", "role": "r"}]))
     description = RunReport.model_json_schema()["properties"]["file_notes"]["description"]
     assert "every changed file" in description and "worth explaining" not in description
+
+
+def test_impact_and_operation_extras_are_optional() -> None:
+    """Reach, implication, checks and the one-line comparison are never required, and a report
+    written before they existed validates and keeps them empty."""
+    data = make_report(**v3_fields())
+    for key in ("implication", "reach", "checks"):
+        del data["impacts"][0][key]
+    for key in ("before_summary", "after_summary"):
+        del data["operations"][0][key]
+    report = validate(data)
+    impact, operation = report.impacts[0], report.operations[0]
+    assert (impact.implication, impact.reach, impact.checks) == (None, None, [])
+    assert (operation.before_summary, operation.after_summary) == (None, None)
+
+
+def test_impact_and_operation_extras_round_trip() -> None:
+    report = validate(make_report(**v3_fields()))
+    impact, operation = report.impacts[0], report.operations[0]
+    assert impact.reach == "broad" and impact.high is True, "risk and reach are separate"
+    assert impact.checks[0].symbol == "greet" and impact.checks[0].path == "greeter.py"
+    assert operation.after_summary == "An empty name raises ValueError."
+    again = validate(json.loads(report.model_dump_json()))
+    assert again.impacts[0].checks == impact.checks
+
+
+def test_reach_and_risk_are_independent() -> None:
+    for high, reach in [(True, "local"), (False, "broad"), (False, None)]:
+        data = make_report(**v3_fields())
+        data["impacts"][0].update(high=high, reach=reach)
+        impact = validate(data).impacts[0]
+        assert (impact.high, impact.reach) == (high, reach)
+
+
+def test_impact_and_operation_extras_are_bounded_and_strict() -> None:
+    def broken(mutate) -> None:
+        data = make_report(**v3_fields())
+        mutate(data)
+        with pytest.raises(ValidationError):
+            validate(data)
+
+    impact = lambda d: d["impacts"][0]  # noqa: E731
+    check = lambda d: impact(d)["checks"][0]  # noqa: E731
+    broken(lambda d: impact(d).update(reach="huge"))
+    broken(lambda d: impact(d).update(checks=[check(d)] * 13))
+    broken(lambda d: check(d).update(path="/etc/passwd"))
+    broken(lambda d: check(d).update(path="../outside.py"))
+    broken(lambda d: check(d).pop("look_for"))
+    broken(lambda d: check(d).update(look_for=""))
+    broken(lambda d: check(d).update(line=3))
+    broken(lambda d: impact(d).update(implication="x" * 1001))
+    broken(lambda d: d["operations"][0].update(before_summary="x" * 301))
+    broken(lambda d: d["operations"][0].update(after_summary=""))
+
+
+def test_claude_sees_the_new_fields_and_none_is_required() -> None:
+    defs = RunReport.model_json_schema()["$defs"]
+    assert {"implication", "reach", "checks"} <= set(defs["Impact"]["properties"])
+    assert {"before_summary", "after_summary"} <= set(defs["Operation"]["properties"])
+    assert set(defs["Impact"]["required"]) == {"category", "summary"}
+    assert set(defs["Operation"]["required"]) == {"id", "title", "summary"}
+    assert set(defs["ImpactCheck"]["required"]) == {"path", "look_for"}

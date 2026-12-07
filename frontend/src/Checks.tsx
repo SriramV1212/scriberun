@@ -8,6 +8,7 @@ import { useState, type ReactNode } from "react";
 import { ActivityList } from "./Activity";
 import { formatTime, stateNote } from "./format";
 import { type ObservedChecks, type TestRun } from "./report";
+import { commandOf } from "./tests";
 import { Badge, Notice, ObservedMark } from "./ui";
 import type { ActivityEvent, EventList, RunDetail, RunReport } from "./types";
 
@@ -31,7 +32,7 @@ const plural = (count: number, one: string, many = `${one}s`) => `${count} ${cou
 // -------------------------------------------------------------------------------------------------
 
 export interface TestStatus {
-  tone: "ok" | "bad" | "neutral";
+  tone: "ok" | "bad" | "warn" | "neutral";
   label: string;
   /** Says where the status comes from and what it does not prove. */
   hint: string;
@@ -56,16 +57,27 @@ export function testStatusOf(
   }
   const reportedFailed = reported.filter((item) => item.outcome === "failed").length;
   const reportedPassed = reported.filter((item) => item.outcome === "passed").length;
-  const { failedTests: failed, passedTests: passed, unclearTests: unclear } = checks;
+  const { passedTests: passed, unclearTests: unclear, unresolved, resolved } = checks;
+  const failed = unresolved.filter((item) => item.outcome === "failed").length;
+  const notRun = unresolved.filter((item) => item.outcome === "not_run").length;
   const commands = checks.latest.length;
   const subset = "Only the commands listed in Details ran, and a successful exit does not prove the code is correct.";
   const why =
     "ScribeRun saw test commands run, but their exit codes cannot confirm the result: another command in the same line (for example a pipe into tail or grep) decided it.";
-  if (failed > 0) {
+  if (failed > 0 || notRun > 0) {
+    const parts = [
+      failed > 0 && `${failed} of ${plural(commands, "test command")} failed`,
+      notRun > 0 && (failed > 0 ? `${notRun} could not run` : `${notRun} of ${plural(commands, "test command")} could not run`),
+    ].filter(Boolean);
     return {
-      tone: "bad",
-      label: `${failed} of ${plural(commands, "test command")} failed`,
-      hint: "Observed by ScribeRun: the last run of each ended with a non-zero exit code from the tests.",
+      tone: failed > 0 ? "bad" : "warn",
+      label: parts.join(", "),
+      hint:
+        "Observed by ScribeRun: the last run of each ended " +
+        (failed > 0 ? "with a non-zero exit code from the tests" : "without starting") +
+        ". No later passing run is shown to cover " +
+        (failed + notRun > 1 ? "them" : "it") +
+        (notRun > 0 ? "; a command that could not run did not execute its tests." : "."),
     };
   }
   if (reportedFailed > 0) {
@@ -74,8 +86,8 @@ export function testStatusOf(
   if (passed > 0) {
     return {
       tone: "ok",
-      label: `${passed === 1 ? "1 test command" : `${passed} test commands`} succeeded${unclear > 0 ? `, ${unclear} unclear` : ""}`,
-      hint: `Observed by ScribeRun: the last run of each ended with exit 0, and nothing else in the command could hide a failure. ${subset}`,
+      label: `${passed === 1 ? "1 test command" : `${passed} test commands`} succeeded${unclear > 0 ? `, ${unclear} unclear` : ""}${resolved.length > 0 ? `, ${resolved.length} failed earlier` : ""}`,
+      hint: `Observed by ScribeRun: the last run of each ended with exit 0, and nothing else in the command could hide a failure.${resolved.length > 0 ? " A command that failed earlier was covered by a later passing run (see Details)." : ""} ${subset}`,
     };
   }
   if (reportedPassed > 0) {
@@ -135,9 +147,21 @@ function ObservedTests({
       <>
         <p aria-label="Observed test runs">{testSummary(checks)}</p>
         <TestRunList runs={checks.tests} />
+        {checks.resolved.length > 0 && (
+          <ul className="quiet" aria-label="Failures covered by a later run">
+            {checks.resolved.map(({ run, by }) => (
+              <li key={run.event.id}>
+                <code>{commandOf(run.event)}</code> {run.outcome === "not_run" ? "could not run" : "failed"}; a later passing run of{" "}
+                <code>{commandOf(by.event)}</code> runs the same tests under the same conditions.
+              </li>
+            ))}
+          </ul>
+        )}
         <p className="quiet">
           {checks.tests.some((run) => run.outcome === "unclear") &&
             "Unclear: another command on the same line decided the exit code (for example a pipe into tail or grep), or the command was cut short, so it does not show whether the tests passed. "}
+          {checks.tests.some((run) => run.outcome === "not_run") &&
+            "Could not run: the shell could not start the command, so its tests did not run. "}
           An exit code shows how a command ended, not that the code is correct.
         </p>
       </>
@@ -154,6 +178,11 @@ function ObservedTests({
 const RESULT: Record<TestRun["outcome"], { tone: "ok" | "bad" | "warn" | "neutral"; label: (exit: number | null | undefined) => string; title?: string }> = {
   passed: { tone: "ok", label: () => "Succeeded · exit 0" },
   failed: { tone: "bad", label: (exit) => (exit != null ? `Failed · exit ${exit}` : "Failed") },
+  not_run: {
+    tone: "warn",
+    label: (exit) => (exit != null ? `Could not run · exit ${exit}` : "Could not run"),
+    title: "The shell could not start this command (not found or not executable), so its tests did not run.",
+  },
   unclear: {
     tone: "neutral",
     label: (exit) => (exit != null ? `Result unclear · exit ${exit}` : "Result unclear"),
@@ -187,6 +216,7 @@ function testSummary(checks: ObservedChecks): ReactNode {
   const parts = [
     checks.passedTests > 0 && <span key="p" className="text-ok">{checks.passedTests} succeeded</span>,
     checks.failedTests > 0 && <span key="f" className="text-bad">{checks.failedTests} failed</span>,
+    checks.notRunTests > 0 && <span key="n">{checks.notRunTests} could not run</span>,
     checks.unclearTests > 0 && <span key="u">{checks.unclearTests} unclear</span>,
   ].filter(Boolean);
   return (
@@ -294,13 +324,17 @@ export interface FollowUp {
  */
 export function followUpsOf(run: RunDetail, checks: ObservedChecks): FollowUp[] {
   const out: FollowUp[] = [];
-  for (const { event } of checks.latest.filter((run) => run.outcome === "failed")) {
+  // Only results no later run is shown to cover; recovery is neither assumed nor denied.
+  for (const { event, outcome } of checks.unresolved) {
     const exit = event.detail.exit_code;
     out.push({
       source: "observed",
       text: (
         <>
-          Fix the failing test command <code>{event.summary.replace(/^\$\s*/, "")}</code>
+          {outcome === "not_run"
+            ? "A test command could not run, so its tests did not execute: "
+            : "A test command failed and no later run is shown to cover it: "}
+          <code>{commandOf(event)}</code>
           {exit != null && ` (exit ${exit})`}
         </>
       ),

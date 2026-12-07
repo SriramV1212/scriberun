@@ -10,6 +10,7 @@ import {
   fileLinks,
   folderNote,
   groupEntries,
+  impactChecks,
   impactsOf,
   indexReport,
   nodesForChange,
@@ -19,7 +20,7 @@ import {
   UNGROUPED,
 } from "./report";
 import { changeOf, event, file, logicOf, nodeOf, noteOf, reportOf } from "./test-fixtures";
-import type { BehaviorChange, ReportNode } from "./types";
+import type { BehaviorChange, Impact, ReportNode } from "./types";
 
 const ID = "11111111-1111-4111-8111-111111111111";
 
@@ -234,6 +235,58 @@ describe("observedChecks", () => {
   });
 });
 
+describe("observedChecks: failures a later run covers", () => {
+  const test = (id: number, command: string, exit = 0) =>
+    event(id, `$ ${command}`, { tool_name: "Bash", status: exit === 0 ? "ok" : "failed", detail: { exit_code: exit, test_run: true } });
+  const ids = (runs: { event: { id: number } }[]) => runs.map((run) => run.event.id);
+
+  it("resolves a failure only when a later passing run demonstrably covers it", () => {
+    const checks = observedChecks([test(1, "pytest tests/a.py", 1), test(2, "pytest tests")]);
+    expect(ids(checks.unresolved)).toEqual([]);
+    expect(checks.resolved.map(({ run, by }) => [run.event.id, by.event.id])).toEqual([[1, 2]]);
+    expect(checks.failedTests).toBe(1);
+  });
+
+  it("leaves a failure unresolved when a later run is another run of the same runner", () => {
+    const checks = observedChecks([test(1, "pytest tests/a.py", 1), test(2, "pytest tests/b.py")]);
+    expect(ids(checks.unresolved)).toEqual([1]);
+    expect(checks.resolved).toEqual([]);
+  });
+
+  it("does not count a run before the failure, or one that did not pass", () => {
+    expect(ids(observedChecks([test(1, "pytest tests"), test(2, "pytest tests/a.py", 1)]).unresolved)).toEqual([2]);
+    const later = observedChecks([test(1, "pytest tests/a.py", 1), test(2, "pytest tests | tail -2"), test(3, "pytest tests", 1)]);
+    expect(ids(later.unresolved)).toEqual([1, 3]);
+  });
+
+  it("keeps a command that could not run separate from a failed one", () => {
+    const checks = observedChecks([test(1, "timeout 5 vitest run a.test.ts", 127), test(2, "pytest tests", 1)]);
+    expect(checks.tests.map((run) => run.outcome)).toEqual(["not_run", "failed"]);
+    expect([checks.failedTests, checks.notRunTests]).toEqual([1, 1]);
+    expect(ids(checks.unresolved)).toEqual([1, 2]);
+  });
+
+  it("states a run that did not start as unresolved even when the same runner passed with other settings", () => {
+    const checks = observedChecks([
+      test(1, "sed -n 1,5p a.ts | head; timeout 240 npx vitest run e2e/viewer.browser.test.js", 127),
+      test(2, "npx vitest run e2e/viewer.browser.test.js", 1),
+      test(3, "SCRIBERUN_REQUIRE_BROWSER=1 npx vitest run"),
+    ]);
+    expect(ids(checks.unresolved)).toEqual([1, 2]);
+    expect(ids(checks.latest)).toEqual([1, 2, 3]);
+  });
+
+  it("never resolves a failure when command text was left out", () => {
+    const redacted = (id: number, command: number, outcome: "failed" | "passed") =>
+      event(id, "(command not included in this export)", {
+        status: outcome === "passed" ? "ok" : "failed",
+        detail: { exit_code: outcome === "passed" ? 0 : 1, test_run: true, redacted: { outcome, command } },
+      });
+    const checks = observedChecks([redacted(1, 1, "failed"), redacted(2, 2, "passed")]);
+    expect(ids(checks.unresolved)).toEqual([1]);
+  });
+});
+
 describe("components a behavior change names", () => {
   const steps = [
     { source: "app", target: "page", action: "renders", phase: "both" as const },
@@ -284,6 +337,64 @@ describe("impacts", () => {
   });
 });
 
+
+describe("impact checks", () => {
+  const base = (extra: Partial<Impact> = {}): Impact => ({
+    category: "security",
+    summary: "Input is validated.",
+    high: false,
+    operation_ids: [],
+    node_ids: [],
+    paths: ["a.py", "b.py"],
+    ...extra,
+  });
+  const item = (path: string, check: string, symbol?: string) => ({ title: "T", why: "w", check, path, symbol: symbol ?? null, high: false });
+
+  it("uses the impact's own checks when the report has them", () => {
+    const report = reportOf(ID, { review_guide: { items: [item("a.py", "from the review item")], start_here: [], next_actions: [] } });
+    const own = base({ checks: [{ path: "b.py", symbol: "run", look_for: "Its own check." }] });
+    expect(impactChecks(own, indexReport(report), [])).toEqual([{ path: "b.py", symbol: "run", lookFor: "Its own check.", from: "report" }]);
+  });
+
+  it("falls back to what the report already says to check in the impact's files", () => {
+    const report = reportOf(ID, {
+      review_guide: { items: [item("a.py", "Check the retry loop.", "retry")], start_here: [], next_actions: [] },
+      file_notes: [noteOf("b.py", { review: "Check the cache key." }), noteOf("c.py", { review: "Not this impact's file." })],
+    });
+    expect(impactChecks(base(), indexReport(report), [])).toEqual([
+      { path: "a.py", symbol: "retry", lookFor: "Check the retry loop.", from: "review" },
+      { path: "b.py", symbol: null, lookFor: "Check the cache key.", from: "file" },
+    ]);
+  });
+
+  it("finds the files through the impact's operations and components, once each", () => {
+    const report = reportOf(ID, {
+      operations: [{ id: "op", title: "T", summary: "s", why: null, trigger: null, before: [], after: [], flow: [], node_ids: [], paths: ["a.py"], uncertainties: [] }],
+      review_guide: { items: [item("a.py", "Check once.")], start_here: [], next_actions: [] },
+    });
+    const index = indexReport(report);
+    const impact = base({ paths: ["a.py"], operation_ids: ["op"] });
+    expect(impactChecks(impact, index, behaviorsOf(report, index))).toHaveLength(1);
+  });
+
+  it("says nothing when an older report has no guidance, and never invents reach", () => {
+    const report = reportOf(ID);
+    expect(impactChecks(base(), indexReport(report), [])).toEqual([]);
+    expect(base().reach).toBeUndefined();
+  });
+});
+
+describe("one-line behavior comparison", () => {
+  it("carries the report's before and after lines, and leaves them null for older reports", () => {
+    const op = (id: string, extra = {}) => ({ id, title: id, summary: "s", why: null, trigger: null, before: ["a"], after: ["b"], flow: [], node_ids: [], paths: [], uncertainties: [], ...extra });
+    const report = reportOf(ID, { operations: [op("new", { before_summary: " Was slow. ", after_summary: "Is fast." }), op("old")] });
+    const behaviors = behaviorsOf(report, indexReport(report));
+    expect(behaviors.map((b) => [b.id, b.beforeSummary, b.afterSummary])).toEqual([
+      ["new", "Was slow.", "Is fast."],
+      ["old", null, null],
+    ]);
+  });
+});
 
 describe("overview helpers", () => {
   it("splits a summary into points, one per sentence, without breaking inside identifiers", () => {

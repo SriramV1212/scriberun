@@ -103,6 +103,9 @@ export interface Operation {
   /** "added": did not exist before this run; "removed": no longer exists. Absent when not reported. */
   status?: "added" | "changed" | "removed" | null;
   summary: string;
+  /** One line each on how it behaved before and now. Absent in older reports. */
+  before_summary?: string | null;
+  after_summary?: string | null;
   why: string | null;
   trigger: string | null;
   before: string[];
@@ -128,11 +131,26 @@ export type ImpactCategory =
   | "configuration"
   | "architecture";
 
+/** One place to inspect to judge an impact, and what to look for there. */
+export interface ImpactCheck {
+  path: string;
+  symbol?: string | null;
+  look_for: string;
+}
+
 /** How the change affects one part of the system, linked to operations, nodes or files. */
 export interface Impact {
   category: ImpactCategory;
+  /** What changed in this area. */
   summary: string;
+  /** What it means for callers, operators or data. Absent in older reports. */
+  implication?: string | null;
+  /** The agent's assessment of risk to correctness, security or data. */
   high: boolean;
+  /** The agent's assessment of how much depends on the change. Absent in older reports; never inferred. */
+  reach?: "local" | "broad" | null;
+  /** Files to inspect and what to check in each. Absent in older reports. */
+  checks?: ImpactCheck[];
   operation_ids: string[];
   node_ids: string[];
   paths: string[];
@@ -308,7 +326,11 @@ export interface RunDetail extends RunSummary {
 }
 
 /** What a recorded test command's exit code shows (see tests.ts). */
-export type TestOutcome = "passed" | "failed" | "unclear" | "interrupted";
+/**
+ * "not_run": the shell could not start the command (exit 126 or 127), so its tests did not execute.
+ * Different from "failed", where the tests ran and reported a failure.
+ */
+export type TestOutcome = "passed" | "failed" | "not_run" | "unclear" | "interrupted";
 
 export interface ActivityEvent {
   id: number;

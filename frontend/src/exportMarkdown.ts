@@ -103,6 +103,7 @@ const block = (...lines: string[]) => lines.filter((line) => line !== "").join("
 const OUTCOME_LABEL: Record<TestOutcome, (exit: number | null | undefined) => string> = {
   passed: () => "Succeeded (exit 0)",
   failed: (exit) => (exit != null ? `Failed (exit ${exit})` : "Failed"),
+  not_run: (exit) => (exit != null ? `Could not run (exit ${exit})` : "Could not run"),
   unclear: (exit) => (exit != null ? `Result unclear (exit ${exit})` : "Result unclear"),
   interrupted: () => "Interrupted",
 };
@@ -173,6 +174,7 @@ function testsSection(bundle: RunBundle): string {
   const counts = [
     checks.passedTests > 0 && `${checks.passedTests} succeeded`,
     checks.failedTests > 0 && `${checks.failedTests} failed`,
+    checks.notRunTests > 0 && `${checks.notRunTests} could not run`,
     checks.unclearTests > 0 && `${checks.unclearTests} unclear`,
   ].filter(Boolean);
   lines.push(
@@ -189,6 +191,12 @@ function testsSection(bundle: RunBundle): string {
   if (checks.tests.some((run) => run.outcome === "unclear")) {
     lines.push(
       "Unclear: another command on the same line decided the exit code (for example a pipe into `tail` or `grep`), or the command was cut short, so the exit code does not show whether the tests passed.",
+      "",
+    );
+  }
+  if (checks.tests.some((run) => run.outcome === "not_run")) {
+    lines.push(
+      "Could not run: the shell could not start the command (exit 126 or 127), so its tests did not run. That is different from tests that ran and failed.",
       "",
     );
   }
@@ -246,6 +254,8 @@ function behaviorLines(report: RunReport, index: ReportIndex): string[] {
       block(
         ...field("Trigger", behavior.trigger),
         ...field("Summary", behavior.summary),
+        ...field("Before, in one line", behavior.beforeSummary),
+        ...field("After, in one line", behavior.afterSummary),
         ...field("Why", behavior.why),
         ...listField("Before", behavior.before, "", true),
         ...listField("After", behavior.after, "", true),
@@ -286,7 +296,16 @@ function reportSection(bundle: RunBundle, index: ReportIndex): string {
         ...impact.operation_ids.map((id) => titles.get(id) ?? id),
         ...impact.paths.map((path) => code(path)),
       ];
-      lines.push(bullet(`**${IMPACT_LABELS[impact.category]}${impact.high ? " (high risk)" : ""}:** ${impact.summary}${where.length ? ` Affects: ${where.join(", ")}.` : ""}`));
+      // Risk and reach are the agent's two separate assessments; reach is stated only when reported.
+      const flags = [impact.high && "high risk", impact.reach === "broad" && "broad reach", impact.reach === "local" && "local reach"].filter(Boolean);
+      const checks = (impact.checks ?? []).map((check) => `${code(check.path + (check.symbol ? `:${check.symbol}` : ""))}: ${check.look_for}`);
+      lines.push(
+        block(
+          bullet(`**${IMPACT_LABELS[impact.category]}${flags.length ? ` (${flags.join(", ")})` : ""}:** ${impact.summary}${where.length ? ` Affects: ${where.join(", ")}.` : ""}`),
+          ...field("Implication", impact.implication, "  "),
+          ...listField("To check", checks, "  "),
+        ),
+      );
     }
     lines.push("");
   }

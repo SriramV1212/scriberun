@@ -41,6 +41,8 @@ export function fullReport(): RunReport {
         title: "Greeting a user",
         status: "changed",
         summary: "The command line greets a user by name.",
+        before_summary: "An empty name produced a greeting with no one in it.",
+        after_summary: "An empty name is rejected with ValueError.",
         why: "An empty name produced a greeting with no one in it.",
         trigger: "greet <name> on the command line",
         before: ["greet('') returned 'Hello, !'"],
@@ -51,7 +53,19 @@ export function fullReport(): RunReport {
         uncertainties: ["Callers outside this repository are unknown."],
       },
     ],
-    impacts: [{ category: "api", summary: "greet() can now raise.", high: true, operation_ids: ["op-greet"], node_ids: [], paths: ["greeter.py"] }],
+    impacts: [
+      {
+        category: "api",
+        summary: "greet() can now raise.",
+        implication: "Callers that never validated names must now handle ValueError.",
+        high: true,
+        reach: "broad",
+        checks: [{ path: "greeter.py", symbol: "greet", look_for: "The empty-name branch runs before any text is built." }],
+        operation_ids: ["op-greet"],
+        node_ids: [],
+        paths: ["greeter.py"],
+      },
+    ],
     nodes: [
       nodeOf("cli", { name: "cli", kind: "module", responsibility: "Parses arguments.", behavior_change: "unchanged", status: "unchanged", paths: ["cli.py"] }),
       nodeOf("greeter", {

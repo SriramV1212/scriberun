@@ -122,6 +122,8 @@ def v3_fields() -> dict[str, Any]:
                 "summary": "Empty names are rejected before a greeting is built.",
                 "why": "An empty name produced 'Hello, !'.",
                 "trigger": "greet(name)",
+                "before_summary": "Any name, even an empty one, was formatted into a greeting.",
+                "after_summary": "An empty name raises ValueError.",
                 "before": ["greet formats any name"],
                 "after": ["greet checks the name", "an empty name raises ValueError"],
                 "flow": [
@@ -141,7 +143,16 @@ def v3_fields() -> dict[str, Any]:
             {
                 "category": "business_logic",
                 "summary": "Callers passing an empty name now get an exception.",
+                "implication": "Callers that never validated names must now handle ValueError.",
                 "high": True,
+                "reach": "broad",
+                "checks": [
+                    {
+                        "path": "greeter.py",
+                        "symbol": "greet",
+                        "look_for": "The empty-name branch runs before any formatting.",
+                    }
+                ],
                 "operation_ids": ["op-1"],
                 "node_ids": ["node-2"],
                 "paths": ["greeter.py"],

@@ -18,7 +18,7 @@ import {
   reportOf,
   type RouteValue,
 } from "./test-fixtures";
-import type { ChangedFile, EventList, RunDetail, RunReport, RunSummary } from "./types";
+import type { ActivityEvent, ChangedFile, EventList, RunDetail, RunReport, RunSummary } from "./types";
 
 const RUN_ID = "22222222-2222-4222-8222-222222222222";
 const PROMPT = "Reject empty names in greet(). Then add a test.";
@@ -389,7 +389,7 @@ describe("overview of an observed run", () => {
     // The observed failing test comes first, marked as observed; routine steps are dropped.
     await waitFor(() =>
       expect(within(actions).getAllByRole("listitem").map((li) => li.textContent?.trim())).toEqual([
-        "Observed Fix the failing test command uv run pytest -q (exit 1)",
+        "Observed A test command failed and no later run is shown to cover it: uv run pytest -q (exit 1)",
         "Set GREETING_STRICT=1 in production.",
         "Run the migration.",
       ]),
@@ -482,6 +482,50 @@ describe("tests and concerns", () => {
     expect(testStatus()).toHaveAttribute("title", expect.stringContaining("does not prove the code is correct"));
   });
 
+  describe("failures a later run may or may not cover", () => {
+    const cmd = (id: number, command: string, exit = 0) =>
+      event(id, `$ ${command}`, { tool_name: "Bash", status: exit === 0 ? "ok" : "failed", detail: { exit_code: exit, test_run: true } });
+    const withEvents = (...events: ActivityEvent[]) => standardRoutes(detailOf(), { [`/api/runs/${RUN_ID}/events`]: { total: events.length, events } });
+
+    it("shows a command that could not start as that, not as a failed test", async () => {
+      await openRun(withEvents(cmd(1, "timeout 240 npx vitest run e2e/a.test.js", 127)));
+      expect(testStatus()).toHaveTextContent("1 of 1 test command could not run");
+      expect(testStatus()).toHaveClass("test-status--warn");
+      expect(testStatus()).not.toHaveTextContent("failed");
+      const actions = screen.getByRole("region", { name: "Action required" });
+      expect(actions).toHaveTextContent("A test command could not run, so its tests did not execute: timeout 240 npx vitest run e2e/a.test.js (exit 127)");
+      const tests = within(await openDetails()).getByRole("region", { name: "Tests and checks" });
+      expect(within(tests).getByText("Could not run · exit 127")).toBeInTheDocument();
+      expect(tests).toHaveTextContent(/the shell could not start the command/);
+    });
+
+    it("does not ask for action when a later run demonstrably covers the failure, and says so in Details", async () => {
+      await openRun(withEvents(cmd(1, "pytest tests/a.py", 1), cmd(2, "pytest tests")));
+      expect(testStatus()).toHaveTextContent("1 test command succeeded, 1 failed earlier");
+      expect(testStatus()).not.toHaveClass("test-status--bad");
+      expect(screen.queryByRole("region", { name: "Action required" })).toBeNull();
+      const covered = within(await openDetails()).getByLabelText("Failures covered by a later run");
+      expect(covered).toHaveTextContent("pytest tests/a.py failed; a later passing run of pytest tests runs the same tests under the same conditions.");
+    });
+
+    it("keeps a failure visible, without telling the developer what to do, when recovery is not established", async () => {
+      await openRun(withEvents(cmd(1, "pytest tests/a.py", 1), cmd(2, "pytest tests/b.py")));
+      expect(testStatus()).toHaveTextContent("1 of 2 test commands failed");
+      expect(testStatus()).toHaveClass("test-status--bad");
+      const actions = screen.getByRole("region", { name: "Action required" });
+      expect(actions).toHaveTextContent("A test command failed and no later run is shown to cover it: pytest tests/a.py (exit 1)");
+      expect(actions).not.toHaveTextContent(/Fix /);
+    });
+
+    it("does not treat a later run under other conditions as recovery", async () => {
+      await openRun(
+        withEvents(cmd(1, "npx vitest run e2e/viewer.browser.test.js", 1), cmd(2, "SCRIBERUN_REQUIRE_BROWSER=1 npx vitest run")),
+      );
+      expect(testStatus()).toHaveTextContent("1 of 2 test commands failed");
+      expect(screen.getByRole("region", { name: "Action required" })).toHaveTextContent("no later run is shown to cover it");
+    });
+  });
+
   it("does not take a piped test command's exit 0 as passing tests", async () => {
     const piped: EventList = {
       total: 1,
@@ -540,7 +584,7 @@ describe("tests and concerns", () => {
     const items = within(actions).getAllByRole("listitem");
     // Only what ScribeRun recorded carries a mark; the rest is the agent's report.
     expect(items.map((li) => [li.querySelector(".observed-mark")?.textContent ?? null, li.textContent?.trim()])).toEqual([
-      ["Observed", "Observed Fix the failing test command uv run pytest -q (exit 1)"],
+      ["Observed", "Observed A test command failed and no later run is shown to cover it: uv run pytest -q (exit 1)"],
       [null, "Fix the check the agent reports as failed: npm test (2 failed)"],
       [null, "Finish: Docs not updated."],
     ]);

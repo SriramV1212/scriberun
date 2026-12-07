@@ -16,8 +16,8 @@ import { IMPACT_LABELS, runTitleOf } from "./format";
 import {
   behaviorsOf,
   explanationCoverage,
+  impactPaths,
   impactsOf,
-  pathsOfNode,
   requiredActions,
   summaryPoints,
   type Behavior,
@@ -27,7 +27,7 @@ import {
 import { runHref, useLinkHandler } from "./route";
 import { useRunSource } from "./source";
 import { InfoTip, LineCounts, Notice, ObservedMark, PathText } from "./ui";
-import type { ChangedFile, EventList, Impact, RunDetail } from "./types";
+import type { ChangedFile, EventList, RunDetail } from "./types";
 
 const LATEST_EVENTS = 6;
 
@@ -340,19 +340,6 @@ function ChangedFiles({ run, files }: { run: RunDetail; files: ChangedFile[] | n
 // -------------------------------------------------------------------------------------------------
 // System impact
 // -------------------------------------------------------------------------------------------------
-
-/** The files an impact names directly, through its components or through its changes. */
-function impactPaths(impact: Impact, index: ReportIndex, behaviors: Behavior[]): string[] {
-  const paths = [
-    ...impact.paths,
-    ...impact.node_ids.flatMap((id) => {
-      const node = index.nodeById.get(id);
-      return node ? pathsOfNode(node) : [];
-    }),
-    ...impact.operation_ids.flatMap((id) => behaviors.find((b) => b.id === id)?.paths ?? []),
-  ];
-  return [...new Set(paths)];
-}
 
 function SystemImpact({
   run,

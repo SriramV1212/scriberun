@@ -315,9 +315,24 @@ class Operation(_Strict):
         ),
     )
     summary: Note = Field(description="What changed in it, specifically.")
+    before_summary: Step | None = Field(
+        default=None,
+        description=(
+            "One line: how it behaved before. Do not repeat the title or trigger. Leave out for "
+            "a new operation or when unknown."
+        ),
+    )
+    after_summary: Step | None = Field(
+        default=None,
+        description="One line: how it behaves now. Do not repeat the title, trigger or before.",
+    )
     why: Note | None = Field(default=None, description="Why, if known and not obvious.")
     trigger: Step | None = Field(
-        default=None, description="What starts it, e.g. 'POST /payments' or 'a queue message'."
+        default=None,
+        description=(
+            "What starts it, e.g. 'POST /payments' or 'a queue message'. Leave out when the "
+            "title already says it."
+        ),
     )
     before: list[Step] = Field(
         default_factory=list,
@@ -372,13 +387,37 @@ _IMPACT_HELP = (
 )
 
 
+class ImpactCheck(_Strict):
+    """One place a reviewer should look to judge an impact, and what to look for there."""
+
+    path: RepoPath = Field(description="Where the implementation is.")
+    symbol: Label | None = Field(default=None, description="Function or class there, if any.")
+    look_for: Note = Field(description="Exactly what to inspect there and why it matters.")
+
+
 class Impact(_Strict):
     """How the change affects one part of the system. Only for categories really affected."""
 
     category: ImpactCategory = Field(description=_IMPACT_HELP)
-    summary: Note = Field(description="What is affected and how, specifically.")
+    summary: Note = Field(description="What changed in this area, specifically.")
+    implication: Note | None = Field(
+        default=None,
+        description="What it means for callers, operators or data. Not a repeat of the summary.",
+    )
     high: bool = Field(
         default=False, description="Only for real risks to correctness, security or data."
+    )
+    reach: Literal["local", "broad"] | None = Field(
+        default=None,
+        description=(
+            "How much depends on it, separate from risk. broad: many callers, modules or stored "
+            "data rely on it; local: contained. Leave out when unsure."
+        ),
+    )
+    checks: list[ImpactCheck] = Field(
+        default_factory=list,
+        max_length=12,
+        description="For significant impacts: the files to inspect and what to check in each.",
     )
     operation_ids: list[Slug] = Field(default_factory=list, max_length=6)
     node_ids: list[Slug] = Field(default_factory=list, max_length=10)
