@@ -18,10 +18,10 @@ ScribeRun is in development, so expect changes.
 - **Live activity:** follow each action and changed file while Claude is still working.
 - **Accurate diffs per task:** changes are measured from the moment you send the prompt, so your
   own earlier uncommitted edits are never mixed in.
-- **The agent's explanation:** what each file is for, what logic changed and why, next to the
-  captured diff with syntax colouring.
+- **The agent's explanation:** what each file is for, what its logic changes do and why, shown
+  next to the captured diff with syntax highlighting.
 - **Evidence kept apart from claims:** what ScribeRun recorded and what the agent says are always
-  labelled separately. The agent's claims are never presented as verified.
+  labeled separately. The agent's claims are never presented as verified.
 - **Local and private:** everything runs on your machine and only listens on `127.0.0.1`. No
   cloud, no telemetry, no extra API key.
 
@@ -91,24 +91,29 @@ To stop it, run `docker compose down`, adding `-v` to also delete the stored run
 Each prompt that changes code becomes a run. The run list can be searched, filtered by
 repository and sorted by update time or files changed. A run has two views:
 
-- **Overview:** the summary as short points, the parts of the system the run affects (each with
-  the specific technical changes and links to its files), the next steps for you (commands can be
-  copied), caveats and limitations, and every changed file with its status, line counts and a
-  one-line explanation that opens it in Files. The header gives the run's status, changed files
-  and one test status; the prompt, test commands, activity log, run details and raw report are
-  in the Details panel.
-- **Files:** the files this run changed, in a folder tree. Each file shows what it is responsible
-  for, what changed and why, then each logic change with how it worked before and after, the
-  files it works with, and the captured diff. "Show in diff" opens the lines a logic change
-  describes when its code can be found in the diff. Files the report explains but this run did
-  not change (for example work done before an interruption) are listed separately, never as
-  captured changes.
+- **Overview:** a short entry point to the run: a summary, the parts of the system it affects
+  with links to their files, the steps you need to take (commands can be copied), caveats and
+  limitations, and every changed file with its status, line counts and a one-line explanation.
+  The header shows the run's status and one test status. The prompt, test commands, activity log,
+  run details and raw report are in the Details panel.
+- **Files:** the changed files in a folder tree, or grouped by function when the report groups
+  them. Each file shows what it is responsible for, what changed and why. Each logic change shows
+  how the code worked before and after, the effect on behavior, why, and the code responsible,
+  with "Show in diff" to highlight those lines in the captured diff. Review guidance and related
+  files follow when the report has them. Files the report explains but this run did not change
+  (for example, work done before an interruption) are listed separately, never as captured
+  changes.
 
-Content recorded by ScribeRun is marked "Observed", and everything else comes from the agent's
-report. Only recorded results are shown in success or failure colours. A test command counts as
-passed or failed only when its exit code belongs to the tests: when the output is piped into
-another command (for example `pytest | tail`), the result is shown as unclear. A run without a report
-still shows everything that was recorded, marked "Analysis unavailable".
+Content recorded by ScribeRun is marked "Observed"; everything else comes from the agent's
+report. Only recorded results use success or failure colors.
+
+A test command counts as passed or failed only when its exit code belongs to the tests. If its
+output is piped into another command (for example `pytest | tail`), the result is shown as
+unclear. A command the shell could not start (exit 126 or 127) is shown as "could not run". A
+failure counts as resolved only when a later passing run clearly covers it (same runner,
+directory and environment, the same or a wider target, nothing that narrows the run); otherwise
+it is listed under caveats. A run without a report still shows everything that was recorded,
+marked "Analysis unavailable".
 
 | Key | Action |
 | --- | --- |
@@ -133,14 +138,14 @@ format:
 - **Markdown** is for another model or coding agent, for example to review the change independently
   or to continue the work. It holds the prompt, the run's context, the observed test results and
   every captured diff, copied unchanged, with the agent's report and explanations in their own
-  labelled sections, so what ScribeRun observed and what the agent claims stay apart.
+  labeled sections, so what ScribeRun observed and what the agent claims stay apart.
 - **Interactive HTML** is for another developer. It is one self-contained file that opens in any
-  browser without ScribeRun, Docker, a database or a network, and shows the same Overview and
-  Files as the dashboard (folder and function groupings, explanations, side-by-side and inline
-  diffs with syntax colouring, Show in diff, related files, both themes), read-only. A banner says
-  it is a saved copy, when it was made and what was left out. It does not update and holds only
-  that run. The file never makes a request: its Content-Security-Policy blocks all of them, and
-  prompts, diffs and reports are only ever shown as text.
+  browser without ScribeRun, Docker, a database or a network. It is read-only and shows the same
+  Overview and Files as the dashboard: folder and function groupings, explanations, side-by-side
+  and inline diffs with syntax highlighting, Show in diff, related files and both themes. A banner
+  says it is a saved copy, when it was made and what was left out. It does not update and holds
+  only that run. The file never makes a request, because its Content-Security-Policy blocks them
+  all, and prompts, diffs and reports are only ever shown as text.
 
 Missing reports, files without a diff and capture limits are stated in both, not hidden. Two
 options change what is included, and what is left out is absent from the file, not just hidden:
@@ -154,8 +159,8 @@ options change what is included, and what is left out is absent from the file, n
 
 The prompt, the captured diffs and the agent's analysis are copied as they are, so they can contain
 sensitive code, credentials, commands or local paths whichever options you choose. ScribeRun leaves
-out only the files it recognises as sensitive (such as `.env`), so review the file before sharing
-it. Diffs keep 3 lines of context, so a reader sees the changed sections, not whole files.
+out only the files it recognizes as sensitive (such as `.env`), so review the file before sharing
+it.
 
 ## What ScribeRun records
 
