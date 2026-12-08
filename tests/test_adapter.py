@@ -256,6 +256,7 @@ def test_instructions_state_the_reporting_principles() -> None:
         "are not incomplete",
         "is a next action, never a limitation",
         "do not repeat it elsewhere",
+        "no dashes or bullet characters",
         "say each thing once",
         "unchanged nodes",
         "failure path",
