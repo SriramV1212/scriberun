@@ -51,7 +51,8 @@ files.
 
 - [Docker](https://docs.docker.com/get-docker/) with Compose
 - [uv](https://docs.astral.sh/uv/)
-- [Claude Code](https://code.claude.com/docs/en/overview)
+- [Claude Code](https://code.claude.com/docs/en/overview) 2.1.296 or later. Earlier versions cut the
+  reporting instructions ScribeRun sends to Claude at 2,048 characters, so reports come out incomplete.
 
 ## Quick start
 

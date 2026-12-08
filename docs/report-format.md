@@ -83,3 +83,12 @@ versions still validate and display. Fields that version 3 replaced (`behavior_c
 `review_guide.start_here` and the unlabelled `related_node_ids`) are still accepted but are no
 longer offered to Claude. Claude does not send `schema_version`; new reports are version 3. After upgrading ScribeRun, restart Claude Code so the tools
 offer the newer fields.
+
+## What Claude is told
+
+Claude learns how to fill the report from two places: the MCP server's instructions and the
+description of each field in the tool schema. Claude Code cuts server instructions (and tool
+descriptions) at 4,096 characters, from version 2.1.296 (2,048 before), and does not say so, so
+anything past the cut never reaches Claude. ScribeRun therefore keeps its instructions to the
+guidance that applies to the whole report, most important first, within a test-enforced budget of
+3,500 characters, and puts guidance for one field in that field's description, which is not cut.

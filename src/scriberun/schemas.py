@@ -133,7 +133,13 @@ class LogicChange(_Strict):
     before: Note | None = Field(
         default=None, description="How it worked before. Omit for new code or when unknown."
     )
-    after: Note = Field(description="How it works now.")
+    after: Note = Field(
+        description=(
+            "How it works now, specifically. For example: 'If the database transaction fails, "
+            "the consumer rolls back without committing the Kafka offset, so the event is "
+            "redelivered'."
+        )
+    )
     why: Note | None = Field(default=None, description="Why the change was needed.")
     consequences: Note | None = Field(
         default=None,
@@ -148,13 +154,18 @@ class LogicChange(_Strict):
     anchors: list[Anchor] = Field(
         default_factory=list,
         max_length=4,
-        description="Distinctive text copied exactly from an added or removed line, to find it.",
+        description=(
+            "Distinctive text copied exactly from an added or removed line, so Show in diff "
+            "finds it."
+        ),
     )
 
 
 class RelatedFile(_Strict):
     path: RepoPath = Field(description="A file this one calls, uses or is used by.")
-    how: Step = Field(description="What passes between them, e.g. 'sends the key it builds'.")
+    how: Step = Field(
+        description="What it calls, passes, reads or returns, e.g. 'sends the key it builds'."
+    )
 
 
 class FileNote(_Strict):
@@ -168,8 +179,11 @@ class FileNote(_Strict):
             "responsibilities and the logic it contains. A small file gets one specific sentence. "
             "A larger file gets a few short lines (one per main responsibility, 3 to 5 at "
             "most) that name the real functions, classes or constants in backticks, never an "
-            "inventory of every helper. Describe only what you have seen of the file and "
-            "never invent names. For a deleted file: what it did."
+            "inventory of every helper. Be specific even for helpers and utilities (not "
+            "'utility functions'). Describe only what you have seen of the file and never "
+            "invent names; if you saw only part of a large file, describe that part and do not "
+            "imply you know the rest, and do not read more of it just to write this. For a "
+            "deleted file: what it did."
         )
     )
     change: Step | None = Field(
@@ -177,7 +191,10 @@ class FileNote(_Strict):
     )
     group: GroupName | None = Field(
         default=None,
-        description="Short functional group shared by related files, e.g. 'API', 'Tests', 'Docs'.",
+        description=(
+            "Short functional group shared by related files, e.g. 'API', 'Tests', 'Docs'. Give "
+            "every note one, so the dashboard can list files by function."
+        ),
     )
     significance: Significance | None = Field(default=None, description=_SIGNIFICANCE_HELP)
     why: Note | None = Field(
@@ -188,7 +205,10 @@ class FileNote(_Strict):
         default_factory=list,
         max_length=8,
         description=(
-            "Most significant first. Group related edits; never drop a significant one. "
+            "Most significant first. Any file with a meaningful logic change gets these, tests "
+            "included. Describe the mechanism (the condition, call, state change, data "
+            "transformation, transaction, API contract, error path or security check), never "
+            "'improved error handling'. Group related edits; never drop a significant one. "
             "Empty for cosmetic or mechanical files."
         ),
     )
@@ -255,7 +275,8 @@ class ReviewGuide(_Strict):
         max_length=10,
         description=(
             "Only what the developer must do for the change to work or be trusted (a migration, "
-            "an environment variable, a manual check). Never commit, review or continue."
+            "an environment variable, a manual check, a dependency), one step each with every "
+            "command in backticks. Never commit, review or continue."
         ),
     )
 
@@ -523,8 +544,10 @@ class RunReport(_Strict):
     )
     summary: Text = Field(
         description=(
-            "What was implemented or attempted: two to five short sentences, each a distinct "
-            "outcome (shown as bullet points)."
+            "What was implemented or attempted: three to five points of about fifteen words, "
+            "each a distinct outcome for someone using the software, not how it was built or "
+            "what you ran (no 'not committed', test counts or file names). Shown as bullet "
+            "points."
         )
     )
     # Older form of before/after comparisons (versions 1 and 2), replaced by ``operations``.
@@ -539,7 +562,15 @@ class RunReport(_Strict):
     decisions: list[Decision] = Field(default_factory=list, max_length=25)
     verification: list[Verification] = Field(default_factory=list, max_length=25)
     incomplete_work: list[Note] = Field(default_factory=list, max_length=25)
-    limitations: list[Note] = Field(default_factory=list, max_length=25)
+    limitations: list[Note] = Field(
+        default_factory=list,
+        max_length=25,
+        description=(
+            "Assumptions, unresolved issues and caveats that change how far the result can be "
+            "trusted, most important first, one short sentence each. Leave out trivia and "
+            "anything that is not a caveat."
+        ),
+    )
     # Added in version 2. All optional, so version 1 reports validate unchanged.
     review_guide: ReviewGuide = Field(default_factory=ReviewGuide)
     file_notes: list[FileNote] = Field(
@@ -574,7 +605,14 @@ class RunReport(_Strict):
             "significant (about six); give the others a title and summary only."
         ),
     )
-    impacts: list[Impact] = Field(default_factory=list, max_length=12)
+    impacts: list[Impact] = Field(
+        default_factory=list,
+        max_length=12,
+        description=(
+            "Only areas really affected, each linked to the files that implement the change "
+            "(paths; the dashboard lists them as links)."
+        ),
+    )
 
     @model_validator(mode="after")
     def _check_references(self) -> RunReport:

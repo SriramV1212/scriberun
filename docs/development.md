@@ -42,6 +42,23 @@ After frontend changes, rebuild the image to see them at <http://localhost:8000>
 docker compose build api && docker compose up -d
 ```
 
+## Checking that Claude Code receives the reporting guidance
+
+Claude Code cuts MCP server instructions at 4,096 characters without a warning (see
+[the report format](report-format.md#what-claude-is-told)). After changing `INSTRUCTIONS` or a field
+description, start a fresh Claude Code session in a monitored repository, send any prompt (the
+guidance is delivered at the start of the session, so the session must have begun after the
+change), then run this in the ScribeRun checkout, giving the monitored repository (or a transcript
+file):
+
+```bash
+uv run python scripts/check_instruction_delivery.py ~/path/to/monitored-repository
+```
+
+It reads the newest transcript Claude Code saved for that repository, makes no model call, and reports whether the instructions arrived complete and every `record_run`
+field description arrived. It exits 0 only when both did. The transcript format belongs to Claude
+Code, so the script says so when it cannot find the guidance instead of guessing.
+
 ## Token usage metrics
 
 Contributors can measure how many tokens a Claude Code run used, including what the `record_run`
