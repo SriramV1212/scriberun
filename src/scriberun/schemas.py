@@ -206,17 +206,21 @@ class FileNote(_Strict):
         max_length=8,
         description=(
             "Most significant first. Any file with a meaningful logic change gets these, tests "
-            "included. Describe the mechanism (the condition, call, state change, data "
-            "transformation, transaction, API contract, error path or security check), never "
-            "'improved error handling'. Group related edits; never drop a significant one. "
-            "Empty for cosmetic or mechanical files."
+            "included. One item per distinct mechanism (an access check, a query, a transaction, "
+            "an error path, a retry rule each get their own, with their own symbols and "
+            "anchors), not one per file. Fold trivial edits into the mechanism they belong to; "
+            "never drop a significant one. Describe the mechanism (the condition, call, state "
+            "change, data transformation, transaction, API contract, error path or security "
+            "check), never 'improved error handling'. Empty for cosmetic or mechanical files."
         ),
     )
     related: list[RelatedFile] = Field(
         default_factory=list,
         max_length=8,
         description=(
-            "Only files that really interact with this one, never ones that just share a change."
+            "Files this one calls, reads, writes or passes data to, or that call it, and what "
+            "passes between them. Add them whenever such an interaction exists; never files "
+            "that just share a change."
         ),
     )
     review: Note | None = Field(
@@ -276,7 +280,8 @@ class ReviewGuide(_Strict):
         description=(
             "Only what the developer must do for the change to work or be trusted (a migration, "
             "an environment variable, a manual check, a dependency), one step each with every "
-            "command in backticks. Never commit, review or continue."
+            "command in backticks. A migration to apply, an environment variable or a manual "
+            "check is a next action, never a limitation. Never commit, review or continue."
         ),
     )
 
@@ -560,15 +565,31 @@ class RunReport(_Strict):
         description="Components that operations, impacts and flows refer to by id.",
     )
     decisions: list[Decision] = Field(default_factory=list, max_length=25)
-    verification: list[Verification] = Field(default_factory=list, max_length=25)
-    incomplete_work: list[Note] = Field(default_factory=list, max_length=25)
+    verification: list[Verification] = Field(
+        default_factory=list,
+        max_length=25,
+        description=(
+            "One entry per check you ran, with its real result. For a failure, say in evidence "
+            "which test failed and why; the dashboard shows it, so do not repeat it elsewhere."
+        ),
+    )
+    incomplete_work: list[Note] = Field(
+        default_factory=list,
+        max_length=25,
+        description=(
+            "Work this task asked for and you did not finish. Stages or parts the developer "
+            "deferred or told you not to start are not incomplete."
+        ),
+    )
     limitations: list[Note] = Field(
         default_factory=list,
         max_length=25,
         description=(
             "Assumptions, unresolved issues and caveats that change how far the result can be "
             "trusted, most important first, one short sentence each. Leave out trivia and "
-            "anything that is not a caveat."
+            "anything that is not a caveat: not a step the developer must take (that is a next "
+            "action), not work deferred or not started on request, and not a failed check "
+            "already listed under verification."
         ),
     )
     # Added in version 2. All optional, so version 1 reports validate unchanged.

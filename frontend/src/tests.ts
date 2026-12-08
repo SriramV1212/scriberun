@@ -188,7 +188,12 @@ function runnerName(matched: string): string {
  */
 export function invocationsOf(event: ActivityEvent): Invocation[] | null {
   if (event.detail.redacted || !event.detail.test_run) return null;
-  const text = event.summary.replace(/^\$\s*/, "");
+  return invocationsIn(event.summary);
+}
+
+/** The test runner calls in a command as written, for example one the agent names in its report. */
+function invocationsIn(command: string): Invocation[] | null {
+  const text = command.replace(/^\$\s*/, "");
   if (/…\s*$/.test(text)) return null;
   const { segments } = splitCommand(text);
   const found: Invocation[] = [];
@@ -257,4 +262,21 @@ export function coversEarlierRun(later: ActivityEvent, earlier: ActivityEvent): 
   const after = invocationsOf(later);
   if (!before || !after) return false;
   return before.every((call) => after.some((wider) => covers(wider, call)));
+}
+
+const sameTestsKey = (call: Invocation) =>
+  [call.runner, [...call.options].sort().join(" "), [...call.targets].map(clean).sort().join(" ")].join("|");
+
+/**
+ * Whether a command the agent names in its report runs the same tests as a recorded one: the same
+ * runner, flags and targets, however it was reached (`python -m pytest x` or `uv run pytest x`) and
+ * wherever it ran. False when either command cannot be read.
+ */
+export function sameTests(command: string, event: ActivityEvent): boolean {
+  const named = invocationsIn(command);
+  const recorded = invocationsOf(event);
+  if (!named || !recorded) return false;
+  const keys = new Set(named.map(sameTestsKey));
+  const others = new Set(recorded.map(sameTestsKey));
+  return keys.size === others.size && [...keys].every((key) => others.has(key));
 }

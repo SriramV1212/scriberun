@@ -42,6 +42,27 @@ export function RichText({ text }: { text: string }) {
   );
 }
 
+/** Split at "; ", but not inside parentheses or backticks: "tables (a, b; c) and indexes" is one. */
+function splitClauses(text: string): string[] {
+  const clauses: string[] = [];
+  let depth = 0;
+  let code = false;
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "`") code = !code;
+    else if (code) continue;
+    else if (ch === "(") depth++;
+    else if (ch === ")") depth = Math.max(0, depth - 1);
+    else if (ch === ";" && depth === 0 && /\s/.test(text[i + 1] ?? "")) {
+      clauses.push(text.slice(start, i));
+      start = i + 1;
+    }
+  }
+  clauses.push(text.slice(start));
+  return clauses.map((s) => s.trim()).filter(Boolean);
+}
+
 /**
  * Split a summary that lists several changes into its items: one per line, or separated by
  * semicolons. A single statement stays a single item.
@@ -49,7 +70,7 @@ export function RichText({ text }: { text: string }) {
 export function listItems(text: string): string[] {
   const lines = text.split(/\n+/).map((s) => s.trim()).filter(Boolean);
   if (lines.length > 1) return lines.map((line) => line.replace(/^[-*•]\s*/, ""));
-  const clauses = text.split(/;\s+/).map((s) => s.trim()).filter(Boolean);
+  const clauses = splitClauses(text);
   // Clauses of one sentence become items of a list: each starts with a capital.
   return clauses.length > 1 ? clauses.map((c) => c.charAt(0).toUpperCase() + c.slice(1)) : [text.trim()];
 }

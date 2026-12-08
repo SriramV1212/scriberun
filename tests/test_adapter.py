@@ -204,7 +204,7 @@ async def test_instructions_fit_what_claude_code_keeps() -> None:
     for tool in tools:
         assert len(tool.description or "") <= INSTRUCTIONS_BUDGET, tool.name
     # The sections the developer reads first come first, so a cut would take the least important.
-    opening = INSTRUCTIONS[:700]
+    opening = INSTRUCTIONS[:900]
     for name in ("impacts", "review_guide.next_actions", "limitations", "file_notes"):
         assert name in opening, name
 
@@ -248,7 +248,14 @@ def test_instructions_state_the_reporting_principles() -> None:
         "give every note one",
         "the effect on behavior",
         "never 'improved error handling'",
-        "never ones that just share a change",
+        "never files that just share a change",
+        "add them whenever such an interaction exists",
+        "one item per distinct mechanism",
+        "not one per file",
+        "never a required action, deferred work or a failed check already in verification",
+        "are not incomplete",
+        "is a next action, never a limitation",
+        "do not repeat it elsewhere",
         "say each thing once",
         "unchanged nodes",
         "failure path",
