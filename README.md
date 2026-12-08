@@ -81,18 +81,18 @@ Both formats are generated locally without additional model calls.
 flowchart TD
     A[Claude Code]
 
-    A -->|Lifecycle hooks| B[Change and activity capture]
-    A -->|MCP server| C[Structured technical report]
+    A -->|Hooks| B[Changes and<br/>activity]
+    A -->|MCP server| C[Technical<br/>report]
 
     B --> D[ScribeRun API]
     C --> D
 
     D <--> E[(PostgreSQL)]
-    D --> F[Interactive dashboard]
+    D --> F[Dashboard]
 
     F --> G[Overview]
-    F --> H[File explorer and diffs]
-    F --> I[HTML and Markdown exports]
+    F --> H[Files and<br/>diffs]
+    F --> I[HTML and<br/>Markdown<br/>export]
 ```
 
 1. **Capture:** When a prompt is submitted, ScribeRun captures the repository's starting state. A run becomes visible once file changes are detected, keeping ordinary conversations out of the dashboard.
