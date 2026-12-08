@@ -96,6 +96,21 @@ export function titleFromSummary(summary: string): string {
   return splitTitle(summary).title;
 }
 
+/**
+ * The items of a summary the agent wrote as a dashed list ("- a\n- b" or "- a. - b."), without the
+ * dashes; a summary that is not a list is one item.
+ */
+export function bulletItems(text: string): string[] {
+  return text
+    .trim()
+    .split(/\n+(?=[-*•]\s)|(?<=[.!?])\s+(?=[-*•]\s)/)
+    .map((item) => item.trim().replace(/^[-*•]\s+/, ""))
+    .filter(Boolean);
+}
+
+/** A summary on one line, for a snippet: a dashed list reads as sentences, not as dashes. */
+export const withoutBullets = (text: string) => bulletItems(text).join(" ");
+
 /** The summary without what the title already says. */
 export function summaryAfterTitle(summary: string): string {
   return splitTitle(summary).rest;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatRelative, runTitleOf, splitTitle, statusLabel, summaryAfterTitle, titleFromSummary } from "./format";
+import { formatRelative, runTitleOf, splitTitle, statusLabel, summaryAfterTitle, titleFromSummary, withoutBullets } from "./format";
 
 const NOW = new Date("2026-11-11T12:00:00Z").getTime();
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -106,5 +106,13 @@ describe("statusLabel", () => {
     expect(statusLabel("failed")).toBe("Failed");
     expect(statusLabel(null)).toBe("Unknown");
     expect(statusLabel("weird")).toBe("Unknown");
+  });
+});
+
+describe("withoutBullets", () => {
+  it("shows a dashed summary as sentences on one line, and leaves other text alone", () => {
+    expect(withoutBullets("- Adds a refund route.\n- Duplicates get 409.")).toBe("Adds a refund route. Duplicates get 409.");
+    expect(withoutBullets("- Adds a route. - Duplicates get 409.")).toBe("Adds a route. Duplicates get 409.");
+    expect(withoutBullets("Retries wait 5 - 10 seconds.")).toBe("Retries wait 5 - 10 seconds.");
   });
 });

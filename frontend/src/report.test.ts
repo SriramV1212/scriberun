@@ -359,6 +359,25 @@ describe("overview helpers", () => {
     expect(summaryPoints("  ")).toEqual([]);
   });
 
+  it("reads a summary the agent wrote as a dashed list as separate points, without the dashes", () => {
+    expect(summaryPoints("- Adds a refund route.\n- Duplicates get 409\n- Status shows refunded.")).toEqual([
+      "Adds a refund route.",
+      "Duplicates get 409",
+      "Status shows refunded.",
+    ]);
+    // The dashes survive on one line when the newlines were lost.
+    expect(summaryPoints("- Adds a refund route. - Duplicates get 409. - Status shows refunded.")).toEqual([
+      "Adds a refund route.",
+      "Duplicates get 409.",
+      "Status shows refunded.",
+    ]);
+    // A dash inside a sentence is not a list marker.
+    expect(summaryPoints("Retries wait 5 - 10 seconds. Keys use a -v flag.")).toEqual([
+      "Retries wait 5 - 10 seconds.",
+      "Keys use a -v flag.",
+    ]);
+  });
+
   it("keeps only actions the developer must take", () => {
     const report = reportOf("r", {
       review_guide: {

@@ -551,8 +551,9 @@ class RunReport(_Strict):
         description=(
             "What was implemented or attempted: three to five points of about fifteen words, "
             "each a distinct outcome for someone using the software, not how it was built or "
-            "what you ran (no 'not committed', test counts or file names). Shown as bullet "
-            "points."
+            "what you ran (no 'not committed', test counts or file names). Write plain "
+            "sentences with no dashes or bullet characters; the dashboard shows each as a "
+            "bullet point."
         )
     )
     # Older form of before/after comparisons (versions 1 and 2), replaced by ``operations``.

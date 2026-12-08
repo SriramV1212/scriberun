@@ -5,6 +5,7 @@
  * two by path and id so the views can link to each other. Nothing here judges whether a claim is
  * true.
  */
+import { bulletItems } from "./format";
 import { commandOf, coversEarlierRun, testOutcomeOf, type TestOutcome } from "./tests";
 import type {
   ActivityEvent,
@@ -247,12 +248,13 @@ export function behaviorsOf(report: RunReport | null, index: ReportIndex): Behav
   return [...out.filter(detailed), ...out.filter((b) => !detailed(b))];
 }
 
-/** A summary as separate points: one per sentence. A single sentence stays a paragraph. */
+/**
+ * A summary as separate points: one per sentence, or one per item when the agent wrote a dashed
+ * list. A single sentence stays a paragraph.
+ */
 export function summaryPoints(text: string): string[] {
-  const trimmed = text.trim();
-  if (!trimmed) return [];
-  return trimmed
-    .split(/(?<=[.!?])\s+(?=[A-Z0-9"'`(])/)
+  return bulletItems(text)
+    .flatMap((item) => item.split(/(?<=[.!?])\s+(?=[A-Z0-9"'`(])/))
     .map((point) => point.trim())
     .filter(Boolean);
 }

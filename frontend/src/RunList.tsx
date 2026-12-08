@@ -6,7 +6,7 @@
  */
 import { useMemo, useRef, type ReactNode } from "react";
 import { fetchRuns, RUN_LIST_LIMIT } from "./api";
-import { formatAbsolute, formatRelative, runTitleOf } from "./format";
+import { formatAbsolute, formatRelative, runTitleOf, withoutBullets } from "./format";
 import { useDocumentTitle, useHotkeys, usePolling } from "./hooks";
 import { listHref, navigate, runHref, useLinkHandler } from "./route";
 import { parseSort, repositoriesOf, selectRuns, SORTS, type Sort } from "./runs";
@@ -49,7 +49,7 @@ function RunRow({ run, words, showRepo }: { run: RunSummary; words: string[]; sh
           </span>
           {rest && (
             <span className="run-row__summary">
-              <Highlight text={rest} words={words} />
+              <Highlight text={withoutBullets(rest)} words={words} />
             </span>
           )}
         </span>
