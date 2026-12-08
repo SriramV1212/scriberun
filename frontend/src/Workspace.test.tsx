@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { buildTree, flattenTree } from "./Files";
+import { listItems } from "./FileExplain";
 import { embeddedBundle } from "./embed";
 import { bundleOf } from "./test-bundles";
 import {
@@ -624,6 +625,29 @@ describe("tests and concerns", () => {
     expect(screen.getByRole("main")).not.toHaveTextContent("ls missing");
   });
 
+  it("shows a failure the agent reports and ScribeRun saw as one concern, the agent's words after the observed fact", async () => {
+    const events: EventList = {
+      total: 1,
+      events: [event(1, "$ /venv/bin/python -m pytest tests/integration -q -rfE", { tool_name: "Bash", status: "failed", detail: { exit_code: 1, test_run: true } })],
+    };
+    const run = reported({
+      verification: [
+        { check: "python -m pytest tests/integration -q", outcome: "failed", evidence: "1 failed: needs DB_PASSWORD" },
+        { check: "npm test", outcome: "failed", evidence: "2 failed" },
+      ],
+    });
+    await openRun(standardRoutes(run, { [`/api/runs/${RUN_ID}/events`]: events }));
+    const items = within(caveatList()).getAllByRole("listitem");
+    expect(items.map((li) => [li.querySelector(".observed-mark")?.textContent ?? null, li.textContent?.trim()])).toEqual([
+      [
+        "Observed",
+        "Observed A test command failed and no later run is shown to cover it: /venv/bin/python -m pytest tests/integration -q -rfE (exit 1) The agent's report says the same: 1 failed: needs DB_PASSWORD",
+      ],
+      // A different check the agent reports as failed stays its own, unmarked line.
+      [null, "The agent reports this check as failed: npm test (2 failed)"],
+    ]);
+  });
+
   it("shows no concerns section when there is nothing to say", async () => {
     const quiet: EventList = { total: 1, events: [event(1, "Edit greeter.py")] };
     await openRun(standardRoutes(reported(), { [`/api/runs/${RUN_ID}/events`]: quiet }));
@@ -914,6 +938,15 @@ describe("files view with the agent's explanations", () => {
     await userEvent.click(control);
     await userEvent.click(toggleOf("A trailing line is added"));
     expect(control).toHaveTextContent("Collapse all");
+  });
+
+  it("splits a list at semicolons, but not inside parentheses or backticks", () => {
+    expect(listItems("Creates the tables (`payments`, `outbox`; `users` is legacy) and their indexes; applied by hand")).toEqual([
+      "Creates the tables (`payments`, `outbox`; `users` is legacy) and their indexes",
+      "Applied by hand",
+    ]);
+    expect(listItems("Runs `a; b` once")).toEqual(["Runs `a; b` once"]);
+    expect(listItems("Adds a check (and a test; see below)")).toEqual(["Adds a check (and a test; see below)"]);
   });
 
   it("lists several changes as bullets and shows backticked names as code", async () => {

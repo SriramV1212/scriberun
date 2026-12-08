@@ -23,8 +23,8 @@ references between fields are checked.
 | `summary` | What was implemented or attempted |
 | `task_status` | `completed`, `incomplete`, `failed` or `unknown` |
 | `file_notes` | One for every changed file: what the file itself does (`role`, shown as "What this file does": one sentence for a small file, a few short lines naming real functions and classes for a larger one, up to 600 characters and independent of this run's edit), what changed and why, how significant the change is, and a group shared by related files. Minor files get a short note rather than none. The Overview lists every changed file with the one-line `change` of its note, and says so when a file has none |
-| `file_notes[].logic_changes` | Each meaningful logic change, described as a mechanism (the condition, call, state change, transaction or check): how it worked before, how it works now, the effect on behavior (`consequences`), why, and the functions responsible and code snippets to find it in the diff. Files with a meaningful change get these whatever their type, tests included |
-| `file_notes[].related` | Only files that really interact with this one, and what passes between them. Sharing an operation does not make files related |
+| `file_notes[].logic_changes` | One per distinct mechanism (an access check, a query, a transaction, an error path), not one per file, each described as a mechanism (the condition, call, state change, transaction or check): how it worked before, how it works now, the effect on behavior (`consequences`), why, and the functions responsible and code snippets to find it in the diff. Files with a meaningful change get these whatever their type, tests included |
+| `file_notes[].related` | Files this one calls, reads, writes or passes data to, or that call it, and what passes between them. Sharing an operation does not make files related |
 | `file_notes[].review` | What to check, shown only when the logic changes do not already say it |
 | `directory_notes` | What a folder is for and how it contributes |
 | `context_files` | Unchanged files the agent read that help explain the change |
@@ -38,7 +38,7 @@ references between fields are checked.
 | `decisions` | Choices made, why, and the alternatives actually considered |
 | `verification` | Checks the agent ran, their outcome and what it saw |
 | `invariants` | Rules the change relies on or must keep true |
-| `incomplete_work`, `limitations` | What was not finished or could not be confirmed |
+| `incomplete_work`, `limitations` | `incomplete_work`: what this task asked for and was not finished (stages the developer deferred are not incomplete). `limitations`: what limits how far the result can be trusted. Required developer actions go in `next_actions`, and a failed check in `verification`, never here |
 
 ### Impact categories
 
@@ -83,3 +83,12 @@ versions still validate and display. Fields that version 3 replaced (`behavior_c
 `review_guide.start_here` and the unlabelled `related_node_ids`) are still accepted but are no
 longer offered to Claude. Claude does not send `schema_version`; new reports are version 3. After upgrading ScribeRun, restart Claude Code so the tools
 offer the newer fields.
+
+## What Claude is told
+
+Claude learns how to fill the report from two places: the MCP server's instructions and the
+description of each field in the tool schema. Claude Code cuts server instructions (and tool
+descriptions) at 4,096 characters, from version 2.1.296 (2,048 before), and does not say so, so
+anything past the cut never reaches Claude. ScribeRun therefore keeps its instructions to the
+guidance that applies to the whole report, most important first, within a test-enforced budget of
+3,500 characters, and puts guidance for one field in that field's description, which is not cut.

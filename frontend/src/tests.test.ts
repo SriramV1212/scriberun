@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coversEarlierRun, invocationsOf, splitCommand, testOutcomeOf } from "./tests";
+import { coversEarlierRun, invocationsOf, sameTests, splitCommand, testOutcomeOf } from "./tests";
 import { event } from "./test-fixtures";
 import type { ActivityEvent } from "./types";
 
@@ -142,5 +142,21 @@ describe("when a later passing run covers an earlier one", () => {
     expect(coversEarlierRun(cut, ev("pytest tests/a.py"))).toBe(false);
     expect(coversEarlierRun(redacted, ev("pytest tests/a.py"))).toBe(false);
     expect(invocationsOf(redacted)).toBeNull();
+  });
+});
+
+describe("sameTests", () => {
+  const recorded = (command: string) => event(1, `$ ${command}`, { tool_name: "Bash", status: "failed", detail: { exit_code: 1, test_run: true } });
+
+  it("matches the agent's command with the recorded one when they run the same tests", () => {
+    expect(sameTests("python -m pytest tests/integration -q", recorded("/venv/bin/python -m pytest tests/integration -q -rfE"))).toBe(true);
+    expect(sameTests("pytest ./tests/a.py tests/b.py", recorded("uv run pytest tests/b.py tests/a.py"))).toBe(true);
+  });
+
+  it("does not match other tests, other flags or text that is not a test command", () => {
+    expect(sameTests("pytest tests/unit -q", recorded("pytest tests/integration -q"))).toBe(false);
+    expect(sameTests("pytest tests -k slow", recorded("pytest tests"))).toBe(false);
+    expect(sameTests("npm test", recorded("pytest tests"))).toBe(false);
+    expect(sameTests("manual check in a browser", recorded("pytest tests"))).toBe(false);
   });
 });

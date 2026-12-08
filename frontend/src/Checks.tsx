@@ -8,7 +8,7 @@ import { useState, type ReactNode } from "react";
 import { ActivityList } from "./Activity";
 import { formatTime, stateNote } from "./format";
 import { type ObservedChecks, type TestRun } from "./report";
-import { commandOf } from "./tests";
+import { commandOf, sameTests } from "./tests";
 import { Badge, Notice, ObservedMark } from "./ui";
 import type { ActivityEvent, EventList, RunDetail, RunReport } from "./types";
 
@@ -321,8 +321,14 @@ function concernsOf(run: RunDetail, report: RunReport | null): Concern[] {
 export function caveatsOf(run: RunDetail, checks: ObservedChecks): Concern[] {
   const report = run.report;
   const out: Concern[] = [];
+  const failedByAgent = (report?.verification ?? []).filter((item) => item.outcome === "failed");
+  const joined = new Set<(typeof failedByAgent)[number]>();
   for (const { event, outcome } of checks.unresolved) {
     const exit = event.detail.exit_code;
+    // The agent reporting the same failed tests is one concern, not two: its words follow the
+    // observed fact, attributed to it, so neither is mistaken for the other.
+    const agent = failedByAgent.find((item) => sameTests(item.check, event));
+    if (agent) joined.add(agent);
     out.push({
       source: "observed",
       text: (
@@ -332,13 +338,14 @@ export function caveatsOf(run: RunDetail, checks: ObservedChecks): Concern[] {
             : "A test command failed and no later run is shown to cover it: "}
           <code>{commandOf(event)}</code>
           {exit != null && ` (exit ${exit})`}
+          {agent && ` The agent's report says the same${agent.evidence ? `: ${agent.evidence}` : "."}`}
         </>
       ),
     });
   }
   out.push(...concernsOf(run, report));
-  for (const item of report?.verification ?? []) {
-    if (item.outcome !== "failed") continue;
+  for (const item of failedByAgent) {
+    if (joined.has(item)) continue;
     out.push({
       source: "agent",
       text: (

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import re
 import subprocess
 import uuid
 from pathlib import Path
@@ -12,7 +14,7 @@ from mcp.server.mcpserver.exceptions import ToolError  # noqa: F401  (documents 
 
 from conftest import make_report
 from scriberun.adapter import INSTRUCTIONS, build_server, detect_repository, resolve_api_url
-from scriberun.schemas import RepositoryRef
+from scriberun.schemas import RepositoryRef, RunReport
 
 pytestmark = pytest.mark.anyio
 
@@ -180,29 +182,57 @@ async def test_get_run_changes_schema_needs_only_the_run_id() -> None:
     assert "optional" in (tool.description or "").lower()
 
 
-def test_instructions_ask_for_what_the_file_does_without_overclaiming() -> None:
+# Claude Code cuts an MCP server's instructions (and tool descriptions) at 4,096 characters (v2.1.296
+# and later) without telling anyone, so what comes after the cut never reaches Claude.
+CLAUDE_CODE_LIMIT = 4096
+INSTRUCTIONS_BUDGET = 3500
+
+
+def reporting_guidance() -> str:
+    """Everything Claude is told about the report: the instructions and every field description."""
+    schema = json.dumps(RunReport.model_json_schema())
+    descriptions = re.findall(r'"description": "((?:[^"\\]|\\.)*)"', schema)
+    return " ".join([INSTRUCTIONS, *map(json.loads, (f'"{d}"' for d in descriptions))]).lower()
+
+
+async def test_instructions_fit_what_claude_code_keeps() -> None:
+    async with Client(build_server("http://127.0.0.1:8000", REPO)) as client:
+        delivered = client.instructions
+        tools = (await client.list_tools()).tools
+    assert delivered == INSTRUCTIONS
+    assert len(INSTRUCTIONS) <= INSTRUCTIONS_BUDGET < CLAUDE_CODE_LIMIT
+    for tool in tools:
+        assert len(tool.description or "") <= INSTRUCTIONS_BUDGET, tool.name
+    # The sections the developer reads first come first, so a cut would take the least important.
+    opening = INSTRUCTIONS[:900]
+    for name in ("impacts", "review_guide.next_actions", "limitations", "file_notes"):
+        assert name in opening, name
+
+
+def test_instructions_say_what_the_file_does_without_overclaiming() -> None:
+    guidance = reporting_guidance()
     for phrase in (
         "whatever this task changed in it",
         "must stay true if the edit is undone",
-        "one sentence",
+        "one specific sentence",
         "3 to 5 at most",
         "in backticks",
-        "never invent them",
+        "never invent names",
         "do not imply you know the rest",
-        "do not read more of a file just to write this",
+        "do not read more of it just to write this",
     ):
-        assert phrase in INSTRUCTIONS.lower(), phrase
+        assert phrase in guidance, phrase
 
 
 def test_instructions_state_the_reporting_principles() -> None:
-    text = INSTRUCTIONS.lower()
+    guidance = reporting_guidance()
     for phrase in (
         "significance, not by lines changed",
         "frontend versus backend",
         "frontend changes are not cosmetic",
         "authentication",
         "idempotency",
-        "never leave a significant change out",
+        "never drop a significant one",
         "one short line",
         "context_files",
         "call get_run_changes",
@@ -210,31 +240,38 @@ def test_instructions_state_the_reporting_principles() -> None:
         "about six",
         "title and summary only",
         "analysis incomplete:",
-        "every observed changed file needs a file note",
+        "one for every changed file, never only the important ones",
         "lightweight file list",
         "fetch a single diff only when you need it",
-        "never only the important ones",
-        "specifically even for helpers",
-        "concise but meaningful",
+        "specific even for helpers",
         "depth follows technical significance, not file type",
-        "give one to every note",
+        "give every note one",
         "the effect on behavior",
         "never 'improved error handling'",
-        "never files that merely belong to the same change",
+        "never files that just share a change",
+        "add them whenever such an interaction exists",
+        "one item per distinct mechanism",
+        "not one per file",
+        "never a required action, deferred work or a failed check already in verification",
+        "are not incomplete",
+        "is a next action, never a limitation",
+        "do not repeat it elsewhere",
         "say each thing once",
         "unchanged nodes",
-        "failure paths",
-        "leave trigger out when the title already says it",
+        "failure path",
+        "leave out when the title already says it",
         "only when you need them to explain significant behavior that spans several files",
         "one short technical point per line",
-        "never a repeat of the summary",
+        "not a repeat of the summary",
         "not how it was built or what you ran",
         "most important first, one short sentence each",
         "short and specific beats complete",
         "every command in backticks",
         "about fifteen words",
+        "only areas really affected, each linked to the files",
+        "never commit, review or continue",
     ):
-        assert phrase in text, phrase
+        assert phrase in guidance, phrase
 
 
 async def test_invalid_report_is_a_tool_error_and_never_posted(
@@ -512,8 +549,5 @@ async def test_no_note_without_reliable_evidence(
     assert "elsewhere.py" not in text
 
 
-def test_instructions_say_a_run_covers_its_own_prompt_and_actions_are_real() -> None:
-    from scriberun.adapter import INSTRUCTIONS
-
+def test_instructions_say_a_run_covers_its_own_prompt() -> None:
     assert "A run covers only the changes made since its own prompt" in INSTRUCTIONS
-    assert "never commit, review or continue" in INSTRUCTIONS
