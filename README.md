@@ -2,209 +2,232 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)
-![Status: in development](https://img.shields.io/badge/status-in%20development-orange.svg)
+![Claude Code](https://img.shields.io/badge/integration-Claude%20Code-orange.svg)
+![Local First](https://img.shields.io/badge/local--first-yes-green.svg)
 
-Understand what your coding agent built, how it works, and why.
+**Understand what your coding agent built, how it works, and why.**
 
-ScribeRun is a local companion for [Claude Code](https://code.claude.com/docs/en/overview). While
-Claude works, ScribeRun records the files it changes and the actions it takes. When the task is
-done, it shows the exact diff next to the agent's own explanation, so you can review the work
-without guessing or asking the agent again.
+ScribeRun is an open-source, local-first developer tool for understanding code changes made by AI coding agents.
 
-ScribeRun is in development, so expect changes.
+Coding agents can implement features across an entire codebase in minutes. But understanding what changed, why it changed, and how those changes affect the system often requires navigating multiple files, reviewing Git diffs and revisiting lengthy conversations.
+
+ScribeRun brings this information into an interactive dashboard, combining captured code changes with structured technical explanations to help developers understand and stay in control of the software they build.
+
+Currently integrates with Claude Code.
+
+![ScribeRun File Explorer](docs/assets/files.png)
+
+## Demo
+
+[▶ Watch the product demo (2:40)](https://www.youtube.com/watch?v=rFqKG1EUvE0)
+
+The demo follows the implementation of a payment refund feature across an event-driven payment processing system, from live change tracking to reviewing its API, database, event processing and ledger changes.
 
 ## Features
 
-- **Live activity:** follow each action and changed file while Claude is still working.
-- **Accurate diffs per task:** changes are measured from the moment you send the prompt, so your
-  own earlier uncommitted edits are never mixed in.
-- **The agent's explanation:** what each file is for, what its logic changes do and why, shown
-  next to the captured diff with syntax highlighting.
-- **Evidence kept apart from claims:** what ScribeRun recorded and what the agent says are always
-  labeled separately. The agent's claims are never presented as verified.
-- **Local and private:** everything runs on your machine and only listens on `127.0.0.1`. No
-  cloud, no telemetry, no extra API key.
+### System Impact Analysis
 
-## How it works
+Understand how a coding task affects different parts of your application.
 
-```text
-Claude Code ──hooks───────> ScribeRun hook ─────┐   records activity and diffs on your machine
-     │                                          │
-     └──record_run (MCP)──> ScribeRun adapter ──┤   sends the agent's explanation
-                                                ▼
-                                  API + PostgreSQL (Docker)
-                                                │
-                                                └──> dashboard at http://localhost:8000
+- Identify changes affecting APIs, databases, security, concurrency, data flow and reliability.
+- Understand the technical implications of each significant change.
+- Identify required next steps, caveats and limitations.
+- Navigate directly to the relevant changed files.
+
+![System Impact Analysis](docs/assets/overview.png)
+
+### Interactive File Explorer
+
+Explore added, modified and deleted files through a directory tree or functional groups.
+
+- Understand each file's responsibility within the application.
+- See what changed and why.
+- Review how the logic worked before, how it works now, and the resulting behavioral changes.
+- Explore related files when identified by the agent.
+
+### Code Diffs with Context
+
+Review actual code changes alongside technical explanations.
+
+- Syntax-highlighted side-by-side and inline diffs.
+- Navigate directly from a logic explanation to its corresponding code.
+- Review changes relative to the beginning of each coding task, even when the repository already contains uncommitted changes.
+
+![Code Diff](docs/assets/diff.png)
+
+### Live Tracking and Persistent Run History
+
+Follow file changes and activity as the coding agent works. ScribeRun focuses on coding tasks rather than conversations: a run becomes visible when file changes are detected, and questions, code explanations and general conversations that do not modify files or produce a report are left out of the run history.
+
+- Automatically capture changes through Claude Code lifecycle hooks.
+- Maintain separate run histories across multiple repositories.
+- Search, filter and sort previous runs.
+- Revisit earlier implementations without searching through terminal conversations.
+
+![Run History](docs/assets/runs.png)
+
+### Shareable Reports
+
+Export individual runs in two formats:
+
+- **Interactive HTML:** A self-contained, read-only dashboard that another developer can open without installing ScribeRun.
+- **Markdown:** Captured diffs, technical explanations and run context that can be shared with another coding agent for further analysis or review.
+
+Both formats are generated locally without additional model calls.
+
+## How It Works
+
+```mermaid
+flowchart TD
+    A[Claude Code]
+
+    A -->|Lifecycle hooks| B[Change and activity capture]
+    A -->|MCP server| C[Structured technical report]
+
+    B --> D[ScribeRun API]
+    C --> D
+
+    D <--> E[(PostgreSQL)]
+    D --> F[Interactive dashboard]
+
+    F --> G[Overview]
+    F --> H[File explorer and diffs]
+    F --> I[HTML and Markdown exports]
 ```
 
-1. When you send a prompt, a hook notes the state of your repository. As Claude works, hooks
-   record each action and every file that differs from that starting point.
-2. At the end of the task, Claude can call the `record_run` tool with a structured explanation.
-   ScribeRun stores it as the agent's claim and does not check it. If Claude needs to, it can
-   first read the recorded changes with the read-only `get_run_changes` tool.
-3. The dashboard shows both for each prompt.
+1. **Capture:** When a prompt is submitted, ScribeRun captures the repository's starting state. A run becomes visible once file changes are detected, keeping ordinary conversations out of the dashboard.
+2. **Track:** As Claude works, lifecycle hooks record file changes and tool activity.
+3. **Explain:** At the end of the task, Claude can submit a structured technical report through ScribeRun's MCP server.
+4. **Explore:** ScribeRun presents the captured changes and technical explanations in an interactive dashboard.
 
-Only the hook reads your repository. The API and the database run in Docker and never access your
-files.
+ScribeRun distinguishes directly observed changes from agent-generated explanations. The explanations are not independently verified.
 
-## Requirements
+Captured changes remain available even when the agent does not submit a report.
 
-- [Docker](https://docs.docker.com/get-docker/) with Compose
+## Getting Started
+
+### Requirements
+
+- [Docker](https://docs.docker.com/get-docker/) with Docker Compose
 - [uv](https://docs.astral.sh/uv/)
-- [Claude Code](https://code.claude.com/docs/en/overview) 2.1.296 or later. Earlier versions cut the
-  reporting instructions ScribeRun sends to Claude at 2,048 characters, so reports come out incomplete.
+- [Claude Code](https://code.claude.com/docs/en/overview) v2.1.296 or later
 
-## Quick start
+### 1. Clone and start ScribeRun
 
-1. Start ScribeRun from a clone of this repository:
+```bash
+git clone https://github.com/SriramV1212/scriberun.git
+cd scriberun
 
-   ```bash
-   docker compose up -d --build   # dashboard and API on http://localhost:8000
-   uv sync --all-extras           # environment for the hook and the MCP tool
-   ```
+docker compose up -d --build
+uv sync --all-extras
+```
 
-2. Enable it in the repository you want to watch. Since ScribeRun is still in development, try it
-   on a throwaway repository first.
+### 2. Enable ScribeRun in your project
 
-   ```bash
-   uv run scriberun init --repo /path/to/your/repo
-   ```
+```bash
+uv run scriberun init --repo /path/to/your/project
+```
 
-   This adds ScribeRun's hooks to `.claude/settings.local.json`, your personal Claude Code
-   settings file, and changes nothing else. The file contains a path specific to your machine, so
-   do not commit it.
+This registers ScribeRun's lifecycle hooks in your project's local Claude Code configuration, `.claude/settings.local.json`. The file contains a path specific to your machine, so do not commit it.
 
-3. Optionally, let Claude send its explanation. Inside the watched repository, run the command
-   that `init` printed. It looks like this:
+### 3. Register the MCP server
 
-   ```bash
-   claude mcp add --scope local scriberun -- /absolute/path/to/scriberun/.venv/bin/python -m scriberun.adapter
-   ```
+Inside the project you want to monitor, run the MCP registration command printed during initialization.
 
-4. Restart Claude Code in that repository, use it as usual and open <http://localhost:8000>. A
-   run appears as soon as a file changes, and it updates live while Claude works.
+It will look similar to:
 
-To remove ScribeRun from a repository, run `uv run scriberun uninit --repo /path/to/your/repo`.
-To stop it, run `docker compose down`, adding `-v` to also delete the stored runs.
+```bash
+claude mcp add --scope local scriberun -- /absolute/path/to/scriberun/.venv/bin/python -m scriberun.adapter
+```
 
-## Reviewing a run
+The MCP server enables Claude to submit structured technical explanations.
 
-Each prompt that changes code becomes a run. The run list can be searched, filtered by
-repository and sorted by update time or files changed. A run has two views:
+### 4. Start working
 
-- **Overview:** a short entry point to the run: a summary, the parts of the system it affects
-  with links to their files, the steps you need to take (commands can be copied), caveats and
-  limitations, and every changed file with its status, line counts and a one-line explanation.
-  The header shows the run's status and one test status. The prompt, test commands, activity log,
-  run details and raw report are in the Details panel.
-- **Files:** the changed files in a folder tree, or grouped by function when the report groups
-  them. Each file shows what it is responsible for, what changed and why. Each logic change shows
-  how the code worked before and after, the effect on behavior, why, and the code responsible,
-  with "Show in diff" to highlight those lines in the captured diff. Review guidance and related
-  files follow when the report has them. Files the report explains but this run did not change
-  (for example, work done before an interruption) are listed separately, never as captured
-  changes.
+Restart Claude Code in your project and open:
 
-Content recorded by ScribeRun is marked "Observed"; everything else comes from the agent's
-report. Only recorded results use success or failure colors.
+**http://localhost:8000**
 
-A test command counts as passed or failed only when its exit code belongs to the tests. If its
-output is piped into another command (for example `pytest | tail`), the result is shown as
-unclear. A command the shell could not start (exit 126 or 127) is shown as "could not run". A
-failure counts as resolved only when a later passing run clearly covers it (same runner,
-directory and environment, the same or a wider target, nothing that narrows the run); otherwise
-it is listed under caveats. A run without a report still shows everything that was recorded,
-marked "Analysis unavailable".
+Continue using Claude Code as usual. A run becomes visible when file changes are captured and updates as Claude works.
 
-| Key | Action |
+### Stop ScribeRun
+
+From the ScribeRun repository:
+
+```bash
+docker compose down
+```
+
+To remove ScribeRun's hooks from a monitored project:
+
+```bash
+uv run scriberun uninit --repo /path/to/your/project
+```
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
 | --- | --- |
 | `1` / `2` | Overview / Files |
 | `d` | Run details |
-| `j` / `k` | Next / previous run (run list) |
+| `j` / `k` | Next / previous run |
 | `←` / `→` | Previous / next file |
-| `e` | Show or hide the file's explanation |
-| `n` | Next explained change in the diff |
-| `s` | Side-by-side or inline diff |
+| `e` | Toggle file explanation |
+| `n` | Next explained change in diff |
+| `s` | Side-by-side / inline diff |
 | `/` | Search runs or filter files |
 | `?` | All shortcuts |
 
-The agent's report is described in [docs/report-format.md](docs/report-format.md).
+## Technology Stack
 
-## Exporting a run
+| Component | Technology |
+| --- | --- |
+| Agent integration | Claude Code Hooks, MCP |
+| Capture and reporting | Python |
+| Backend | FastAPI |
+| Database | PostgreSQL |
+| Frontend | React, TypeScript |
+| Infrastructure | Docker Compose |
 
-The Export button in a run's header saves the run as a file you can hand to someone else. The file
-is made on your machine from the stored run: no model is called and nothing is uploaded. Choose a
-format:
+## Privacy
 
-- **Markdown** is for another model or coding agent, for example to review the change independently
-  or to continue the work. It holds the prompt, the run's context, the observed test results and
-  every captured diff, copied unchanged, with the agent's report and explanations in their own
-  labeled sections, so what ScribeRun observed and what the agent claims stay apart.
-- **Interactive HTML** is for another developer. It is one self-contained file that opens in any
-  browser without ScribeRun, Docker, a database or a network. It is read-only and shows the same
-  Overview and Files as the dashboard: folder and function groupings, explanations, side-by-side
-  and inline diffs with syntax highlighting, Show in diff, related files and both themes. A banner
-  says it is a saved copy, when it was made and what was left out. It does not update and holds
-  only that run. The file never makes a request, because its Content-Security-Policy blocks them
-  all, and prompts, diffs and reports are only ever shown as text.
+ScribeRun is designed to run locally.
 
-Missing reports, files without a diff and capture limits are stated in both, not hidden. Two
-options change what is included, and what is left out is absent from the file, not just hidden:
+- Prompts, captured diffs and reports are stored in a local PostgreSQL database.
+- No ScribeRun cloud service or telemetry.
+- No additional API key required.
+- The API is bound to localhost.
+- Reports and exports are generated and stored locally.
+- Temporary copies of text files are kept in `~/.scriberun` only while a run is active, and leftovers are deleted after 7 days. `SCRIBERUN_HOME` and `SCRIBERUN_RETENTION_DAYS` change these defaults.
+- The database password in `docker-compose.yml` is a local default. Override it in `.env`, as shown in [.env.example](.env.example).
+- Recognized sensitive files are excluded from content capture.
 
-- **Include the agent's analysis** (on by default). Turn it off to export only what ScribeRun
-  observed, for a review that does not start from the agent's account. Its summary, explanations,
-  groupings, impacts and priorities are then absent from the file.
-- **Include the activity log, shell commands and local paths** (off by default). When on, the file
-  lists every recorded tool call, oldest first. Test results are listed either way, without the
-  command text unless this is on.
+Exported reports may still contain sensitive code, prompts or commands. Review them before sharing.
 
-The prompt, the captured diffs and the agent's analysis are copied as they are, so they can contain
-sensitive code, credentials, commands or local paths whichever options you choose. ScribeRun leaves
-out only the files it recognizes as sensitive (such as `.env`), so review the file before sharing
-it.
+## Current Limitations
 
-## What ScribeRun records
+ScribeRun is under active development.
 
-| | Recorded | Not recorded |
-| --- | --- | --- |
-| Runs | One run per prompt that changes code or receives a report | Prompts that change nothing, which are deleted when Claude stops |
-| Changes | A text diff of every added, modified or deleted file | The contents of binary, very large (over 1 MiB) or likely secret files, which are listed by path only |
-| Activity | A one-line summary and the result of each action | File contents and command output |
-| Checks | Which test commands ran and their exit codes | Whether the code is correct, since ScribeRun runs nothing itself |
+- Currently supports Claude Code.
+- Technical explanations are generated by the coding agent and are not independently verified.
+- Concurrent edits within the same repository can appear in the same run.
+- Only Git-tracked and non-ignored untracked files are monitored.
+- Binary files, oversized files and recognized sensitive files are excluded from content capture.
+- Diffs contain surrounding context rather than complete file contents.
+- Activity capture and sensitive information filtering are best effort.
+- The local API does not implement authentication.
 
-A stopped run means Claude stopped responding, not that the work is correct.
+## Documentation
 
-## Limitations
+- [Report Format](docs/report-format.md)
+- [Development Guide](docs/development.md)
 
-- Only files that git tracks, or that are untracked and not ignored, are watched. Symlinks are
-  skipped.
-- Edits made by you or another process during a run appear in that run. ScribeRun does not
-  attribute authorship, and two Claude sessions in one repository see each other's edits.
-- An edit that leaves a file's size and modification time unchanged is not detected.
-- If the API is down while Claude works, activity from that time is lost. The list of changed
-  files is restored by the next event.
-- Secrets in commands are masked by pattern matching, which is best effort.
-- Explanations are the agent's description. ScribeRun checks that a report is well formed, not
-  that it is true, and a code snippet the agent paraphrased cannot be linked to the diff.
-- Diffs keep 3 lines of context, so they show the changed sections, not whole files.
-- Hooks add a short delay to each action, and large repositories take longer when a prompt starts.
+## Contributing
 
-## Privacy and security
+ScribeRun is an open-source project. Feedback, bug reports, feature suggestions and contributions are welcome.
 
-- Prompts, diffs and reports stay in your local PostgreSQL volume. Temporary copies of text files
-  are kept in `~/.scriberun` only while a run is active, and leftovers are deleted after 7 days.
-  `SCRIBERUN_HOME` and `SCRIBERUN_RETENTION_DAYS` change these defaults.
-- The hook, the MCP tool and the API only connect to `127.0.0.1`. The API has no authentication,
-  so any process on your machine can send data to it.
-- Hooks never block or break Claude Code. On any error they exit quietly.
-- The database password in `docker-compose.yml` is a local default. Override it in `.env`, as
-  shown in [.env.example](.env.example).
-
-## Development
-
-Setup, tests and the development-only token usage metrics are described in
-[docs/development.md](docs/development.md).
+If you encounter an issue or have an idea for improving the developer experience, feel free to [open an issue](https://github.com/SriramV1212/scriberun/issues).
 
 ## License
 
-ScribeRun is released under the [MIT License](LICENSE).
+Released under the [MIT License](LICENSE).
